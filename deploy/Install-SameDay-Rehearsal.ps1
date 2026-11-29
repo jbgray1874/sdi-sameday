@@ -5,8 +5,18 @@
         C:\SDI_Rehearsal                 its own folder: code, chats and settings copied from C:\SDI_Automation
         service SDISameDayRehearsal      port 5021, LocalSystem, restarted by NSSM if it stops
         one firewall rule                5021, from private (office and VPN) addresses only
-    It uses the live install's Python packages (C:\SDI_Automation\.venv-gpu) and reads the same past-jobs index,
-    read-only. Its own AI budget is small (-CapUsd, default $3 a day) so a rehearsal can't run up the live bill.
+    It uses the live install's Python packages (C:\SDI_Automation\.venv-gpu) and its own copies of the indexes.
+
+    What a rehearsal can never do (set every time this runs):
+        file client packs into the shared "Tested client packs" folder   (packs_folder = "")
+        send WhatsApp messages                                            (no WhatsApp token)
+        send work to the estimating runner, or run Estimate Lite          (both switched off)
+        spend more than -CapUsd a day on AI                               (default $3)
+
+    Safety (29 Nov 2026 review): the folder is checked before anything is copied or removed - never the live folder,
+    never one inside it or holding it, never a drive root, never through a link (junction or symlink), and an existing
+    folder only when it carries this script's marker file (.sdi-rehearsal). Chats are copied with SQLite's own backup,
+    checked, and swapped in with the rehearsal service stopped - never as half-written files.
 
     It NEVER touches the SDISameDay, SDICraft or SDIIntelligence services, C:\SDI_Automation (only read from), or
     C:\ClaudeVision.
@@ -27,8 +37,51 @@ param(
     [string]$Nssm = "C:\Tools\nssm.exe",
     [string[]]$AllowFrom = @("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"),
     [switch]$RefreshData,
-    [switch]$Remove
+    [switch]$Remove,
+    [switch]$CheckOnly                    # only say whether -Target is a safe rehearsal folder (used by the tests)
 )
+
+#region safety
+$Marker = ".sdi-rehearsal"
+function Get-FullPath([string]$p) { return [IO.Path]::GetFullPath($p).TrimEnd('\', '/') }
+function Test-Inside([string]$child, [string]$parent) {
+    $sep = [IO.Path]::DirectorySeparatorChar
+    return ((Get-FullPath $child) + $sep).StartsWith((Get-FullPath $parent) + $sep, [StringComparison]::OrdinalIgnoreCase)
+}
+function Get-RehearsalProblem([string]$Target, [string]$Live, [switch]$MustHaveMarker) {
+    if (-not $Target) { return "no rehearsal folder was given" }
+    $t = Get-FullPath $Target
+    $l = Get-FullPath $Live
+    $root = ([IO.Path]::GetPathRoot($t)).TrimEnd('\', '/')
+    if (-not $t -or $t -eq $root) { return "$t is a drive root" }
+    if ((Test-Inside $t $l) -or (Test-Inside $l $t)) { return "$t is, or overlaps, the live SDI Live at $l" }
+    $p = $t
+    while ($p) {
+        if (Test-Path -LiteralPath $p) {
+            $item = Get-Item -LiteralPath $p -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$p is a link to somewhere else" }
+        }
+        $up = Split-Path -Parent $p
+        if (-not $up -or $up -eq $p) { break }
+        $p = $up
+    }
+    if (Test-Path -LiteralPath $t) {
+        $hasMarker = Test-Path -LiteralPath (Join-Path $t $Marker)
+        $empty = -not (Get-ChildItem -LiteralPath $t -Force | Select-Object -First 1)
+        if (-not $hasMarker -and ($MustHaveMarker -or -not $empty)) { return "$t exists and is not a rehearsal copy (no $Marker in it)" }
+    } elseif ($MustHaveMarker) {
+        return "$t doesn't exist"
+    }
+    return ""
+}
+#endregion
+
+if ($CheckOnly) {
+    $why = Get-RehearsalProblem $Target $Live -MustHaveMarker:($Remove -or $RefreshData)
+    if ($why) { Write-Output "UNSAFE: $why"; exit 1 }
+    Write-Output "SAFE"; exit 0
+}
+
 $ErrorActionPreference = "Stop"
 $Name = "SDISameDayRehearsal"
 $Rule = "SDI SameDay Rehearsal $Port"
@@ -43,41 +96,87 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 if (-not $admin) { Stop-Here "Open PowerShell with 'Run as administrator' and run this again." }
 if (-not (Test-Path -LiteralPath $Nssm)) { Stop-Here "No $Nssm - this is not the SDI Intelligence server." }
 
+$why = Get-RehearsalProblem $Target $Live -MustHaveMarker:($Remove -or $RefreshData)
+if ($why) { Stop-Here "Refused: $why." }
+$Target = Get-FullPath $Target
+
 if ($Remove) {
-    Head "Removing the rehearsal copy"
+    Head "Removing the rehearsal copy at $Target"
     if (Get-Service $Name -ErrorAction SilentlyContinue) { & $Nssm stop $Name | Out-Null; & $Nssm remove $Name confirm | Out-Null; Yes "Service $Name removed" }
     Get-NetFirewallRule -DisplayName $Rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force; Yes "$Target removed" }
+    Remove-Item -LiteralPath $Target -Recurse -Force
+    Yes "$Target removed"
     exit 0
 }
 
 if (-not (Test-Path -LiteralPath "$Live\brief_lite\lite_app.py")) { Stop-Here "No live SDI Live at $Live." }
 if (-not (Test-Path -LiteralPath $Python)) { Stop-Here "No Python at $Python - the live install's packages are needed." }
 
+if (Get-Service $Name -ErrorAction SilentlyContinue) {
+    & $Nssm stop $Name | Out-Null                         # nothing of the rehearsal's is open while it is refreshed
+    Yes "Rehearsal service stopped for the copy"
+}
+
 Head "1. Copying SDI Live into $Target"
-# Code, chats (lite.db), settings (studio_data) and keys (.env) - not the logs, backups, renders or the picture cache.
+New-Item -ItemType Directory -Force -Path $Target | Out-Null
+Set-Content -LiteralPath (Join-Path $Target $Marker) -Value "SDI Live rehearsal copy - made by Install-SameDay-Rehearsal.ps1 from $Live" -Encoding ASCII
+# Code and settings as files; never the databases (copied below with SQLite's backup), logs, backups, renders or caches.
 $skipDirs = @("logs", "backups", "out", "client_files", ".venv", ".venv-gpu", "venv", "__pycache__", "all_img_thumbs")
-$robo = @($Live, $Target, "/E", "/R:1", "/W:1", "/NP", "/NFL", "/NDL", "/NJH", "/NJS", "/XD") + $skipDirs + @("/XF", "*.log", "*.npz")
-if ($RefreshData) { $robo = @($Live, $Target, "/E", "/R:1", "/W:1", "/NP", "/NFL", "/NDL", "/NJH", "/NJS", "/XD") + $skipDirs + @("/XF", "*.log", "*.npz", "*.py", "*.html") }
+$skipFiles = @("*.log", "*.npz", "*.db", "*.db-wal", "*.db-shm", "*.db-journal")
+if ($RefreshData) { $skipFiles += @("*.py", "*.html", "*.js", "*.css") }      # a refresh brings data, not code
+$robo = @($Live, $Target, "/E", "/R:1", "/W:1", "/NP", "/NFL", "/NDL", "/NJH", "/NJS", "/XD") + $skipDirs + @("/XF") + $skipFiles
 & robocopy @robo | Out-Null
 if ($LASTEXITCODE -ge 8) { Stop-Here "The copy failed (robocopy $LASTEXITCODE)." }
 New-Item -ItemType Directory -Force -Path "$Target\logs", "$Target\brief_lite\out" | Out-Null
-Yes "Copied (live SDI Live only read from)"
+Yes "Code and settings copied (live SDI Live only read from)"
 
-Head "2. Its own small AI budget: `$$CapUsd a day"
+Head "2. Chats and indexes, copied with SQLite's own backup and checked"
+$snap = Join-Path $Target "logs\snapshot_db.py"
+@'
+import os, sqlite3, sys
+src, dst = sys.argv[1], sys.argv[2]
+tmp = dst + ".new"
+if os.path.exists(tmp):
+    os.remove(tmp)
+s = sqlite3.connect(src, timeout=60)
+d = sqlite3.connect(tmp)
+s.backup(d)
+s.close()
+ok = d.execute("PRAGMA integrity_check").fetchone()[0]
+d.close()
+if ok != "ok":
+    os.remove(tmp)
+    print("integrity check failed: " + ok)
+    sys.exit(2)
+for side in ("-wal", "-shm", "-journal"):
+    if os.path.exists(dst + side):
+        os.remove(dst + side)
+os.replace(tmp, dst)
+print("ok")
+'@ | Set-Content -LiteralPath $snap -Encoding UTF8
+$dbs = Get-ChildItem -LiteralPath $Live -Recurse -File -Filter *.db -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\(backups|\.venv[^\\]*|venv|logs)\\' }
+foreach ($db in $dbs) {
+    $rel = $db.FullName.Substring($Live.TrimEnd('\').Length).TrimStart('\')
+    $dst = Join-Path $Target $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+    $out = & $Python $snap $db.FullName $dst 2>&1
+    if ($LASTEXITCODE -ne 0) { Stop-Here "Couldn't copy $rel safely: $out" }
+    Yes "$rel"
+}
+
+Head "3. What a rehearsal may do"
 $switch = Join-Path $Target "studio_data\ai_switch.json"
 $cfg = if (Test-Path -LiteralPath $switch) { Get-Content -LiteralPath $switch -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
 $cfg | Add-Member -NotePropertyName "brief_lite_daily_cap_usd" -NotePropertyValue $CapUsd -Force
-$cfg | Add-Member -NotePropertyName "estimate_lite_on" -NotePropertyValue $false -Force     # never the runner from here
+$cfg | Add-Member -NotePropertyName "estimate_lite_on" -NotePropertyValue $false -Force          # never the runner
+$cfg | Add-Member -NotePropertyName "estimate_lite_engine_on" -NotePropertyValue $false -Force   # nor Estimate Lite
+$cfg | Add-Member -NotePropertyName "packs_folder" -NotePropertyValue "" -Force                 # never the shared packs folder
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $switch) | Out-Null
 [IO.File]::WriteAllText($switch, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
-Yes "Rehearsal budget set; it can never send jobs to the estimating runner"
+Yes "AI budget `$$CapUsd a day; no pack filing, no runner, no Estimate Lite, no WhatsApp"
 
-if ($RefreshData) {
-    if (Get-Service $Name -ErrorAction SilentlyContinue) { & $Nssm restart $Name | Out-Null; Yes "Restarted $Name with the fresh data" }
-    exit 0
-}
-
-Head "3. Service $Name on port $Port"
+Head "4. Service $Name on port $Port"
 if (-not (Get-Service $Name -ErrorAction SilentlyContinue)) {
     Nssm @("install", $Name, $Python, "`"$Target\brief_lite\lite_app.py`"")
 }
@@ -89,16 +188,20 @@ Nssm @("set", $Name, "Start", "SERVICE_AUTO_START")
 Nssm @("set", $Name, "AppExit", "Default", "Restart")
 Nssm @("set", $Name, "AppStdout", "$Target\logs\$Name.log")
 Nssm @("set", $Name, "AppStderr", "$Target\logs\$Name.log")
-Nssm @("set", $Name, "AppEnvironmentExtra", "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8", "BRIEF_LITE_PORT=$Port", "SDI_LIVE_RUNNER_ALLOCATED=no")
+Nssm @("set", $Name, "AppEnvironmentExtra", "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8", "BRIEF_LITE_PORT=$Port",
+       "SDI_LIVE_RUNNER_ALLOCATED=no", "WA_ACCESS_TOKEN=", "WA_PHONE_ID=")
 Nssm @("restart", $Name)
 if (-not (Get-NetFirewallRule -DisplayName $Rule -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -DisplayName $Rule -Direction Inbound -Protocol TCP -LocalPort $Port -RemoteAddress $AllowFrom -Action Allow | Out-Null
 }
 Yes "Running on port $Port"
 
-Head "4. Is it well?"
+Head "5. Is it well?"
 Start-Sleep -Seconds 20
-try { $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 20; Yes "Health: ok=$($h.ok) version=$($h.version)"; if ($h.problems) { $h.problems | ForEach-Object { Write-Host "  [check] $_" -ForegroundColor Yellow } } }
-catch { Write-Host "  [check] Not answering yet - look at $Target\logs\$Name.log" -ForegroundColor Yellow }
+try {
+    $h = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/health" -TimeoutSec 20
+    Yes "Health: ok=$($h.ok) version=$($h.version)"
+    foreach ($p in @($h.problems)) { if ($p) { Write-Host "  [check] $p" -ForegroundColor Yellow } }
+} catch { Write-Host "  [check] Not answering yet - look at $Target\logs\$Name.log" -ForegroundColor Yellow }
 Write-Host ""
 Write-Host "  Rehearsal copy: http://10.0.0.5:$Port/   (office or VPN)" -ForegroundColor White

@@ -13,7 +13,8 @@
 [CmdletBinding()]
 param(
     [string]$Branch = "claude/inspiring-planck-8juriz",
-    [Parameter(Mandatory = $true)][string]$Commit,
+    [string]$Commit = "",
+    [string]$HealthFile = "",            # tests only: judge a saved /api/health answer, change nothing
     [string]$Server = "10.0.0.5",
     [string]$Repo = "https://jbgray1874@github.com/jbgray1874/sdi-sameday.git",
     [string]$Code = "C:\SameDayRehearsalCode",
@@ -29,8 +30,22 @@ function Stop-Here([string]$Text) { Write-Host "  [STOP]  $Text" -ForegroundColo
 function RunGit([string[]]$Arguments) { & git.exe -C $Code @Arguments | Out-Host; return $LASTEXITCODE }
 function State { $q = (& sc.exe "\\$Server" query $Name 2>&1) -join " "; if ($q -match "STATE\s*:\s*\d+\s+(\w+)") { return $Matches[1] }; if ($q -match "1060") { return "MISSING" }; return "UNKNOWN" }
 
+function Show-Verdict($h, [string]$short) {
+    foreach ($p in @($h.problems)) { if ($p) { Write-Host "  [check] $p" -ForegroundColor Yellow } }
+    Write-Host ""
+    if ($h.ok) {
+        Write-Host "  REHEARSAL OK - $short. Try it at http://${Server}:$Port/ , then release it:" -ForegroundColor Green
+        Write-Host "  & `"`$env:TEMP\sdilive-21nov\Update-SameDay.ps1`" -Branch $Branch -Commit $short" -ForegroundColor White
+        exit 0
+    }
+    Write-Host "  REHEARSAL NOT OK - fix the problems above before releasing $short." -ForegroundColor Yellow
+    exit 1                                                # 29 Nov 2026 review: automation must see the failure
+}
+if ($HealthFile) { Show-Verdict (Get-Content -LiteralPath $HealthFile -Raw | ConvertFrom-Json) "test" }
+
 Head "1. Checks"
 if ($Commit -notmatch '^[0-9a-fA-F]{7,40}$') { Stop-Here "-Commit should be a commit number such as 419818b." }
+if (-not (Test-Path -LiteralPath "$Target\.sdi-rehearsal")) { Stop-Here "$Target has no .sdi-rehearsal marker - it isn't a rehearsal copy made by Install-SameDay-Rehearsal.ps1." }
 if (-not (Test-Path -LiteralPath "$Target\brief_lite\lite_app.py")) { Stop-Here "No rehearsal copy at $Target - run Install-SameDay-Rehearsal.ps1 on the server first." }
 if ((State) -eq "MISSING") { Stop-Here "No $Name service on $Server - run Install-SameDay-Rehearsal.ps1 on the server first." }
 Yes "Rehearsal copy and its service are there"
@@ -64,11 +79,4 @@ while ((Get-Date) -lt $deadline) {
 if ($now -ne $want) { Stop-Here "The rehearsal copy is not answering with $short (it says '$now'). See \\$Server\c$\SDI_Rehearsal\logs\$Name.log" }
 Yes "Running $short"
 try { $h = Invoke-RestMethod -Uri "http://${Server}:$Port/api/health" -TimeoutSec 20 } catch { Stop-Here "The health page did not answer." }
-foreach ($p in @($h.problems)) { if ($p) { Write-Host "  [check] $p" -ForegroundColor Yellow } }
-Write-Host ""
-if ($h.ok) {
-    Write-Host "  REHEARSAL OK - $short. Try it at http://${Server}:$Port/ , then release it:" -ForegroundColor Green
-    Write-Host "  & `"`$env:TEMP\sdilive-21nov\Update-SameDay.ps1`" -Branch $Branch -Commit $short" -ForegroundColor White
-} else {
-    Write-Host "  REHEARSAL NOT OK - fix the problems above before releasing $short." -ForegroundColor Yellow
-}
+Show-Verdict $h $short

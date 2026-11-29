@@ -5170,3 +5170,78 @@ class MeasuringSeveralAMsAtOnceTests(unittest.TestCase):
                                                                "measure_concurrency.py"))
         mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
         self.assertEqual(mc.main(["--url", "http://10.0.0.5:5020"]), 2)
+
+
+PWSH = os.environ.get("SDI_PWSH") or shutil.which("pwsh")
+
+
+@unittest.skipUnless(PWSH, "PowerShell 7 (pwsh) is needed to run the deploy scripts' own checks")
+class TheRehearsalScriptsAreSafeTests(unittest.TestCase):
+    """29 Nov 2026 review: the rehearsal installer must never remove or overwrite the wrong folder - not the live one,
+    nothing overlapping it, no drive root, nothing reached through a link, and nothing without its marker; and a
+    failed rehearsal must return a failure to whatever ran it."""
+
+    DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="rehearse-"))
+        self.live = self.dir / "SDI_Automation"
+        (self.live / "brief_lite").mkdir(parents=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def check(self, target, *flags):
+        r = subprocess.run([PWSH, "-NoProfile", "-File", str(self.DEPLOY / "Install-SameDay-Rehearsal.ps1"), "-CheckOnly",
+                            "-Live", str(self.live), "-Target", str(target), *flags], capture_output=True, text=True,
+                           timeout=60)
+        return r.returncode, r.stdout.strip()
+
+    def test_a_new_empty_folder_beside_the_live_one_is_safe(self):
+        self.assertEqual(self.check(self.dir / "SDI_Rehearsal"), (0, "SAFE"))
+        (self.dir / "empty").mkdir()
+        self.assertEqual(self.check(self.dir / "empty")[0], 0)
+
+    def test_the_live_folder_and_anything_overlapping_it_are_refused(self):
+        for target in (self.live, self.live / "brief_lite", self.dir, Path(self.dir.anchor)):
+            with self.subTest(target=str(target)):
+                code, out = self.check(target)
+                self.assertEqual(code, 1, out)
+                self.assertTrue("overlaps, the live" in out or "drive root" in out, out)
+
+    def test_a_folder_reached_through_a_link_is_refused(self):
+        (self.dir / "elsewhere").mkdir()
+        (self.dir / "link").symlink_to(self.dir / "elsewhere", target_is_directory=True)
+        code, out = self.check(self.dir / "link" / "SDI_Rehearsal")
+        self.assertEqual(code, 1)
+        self.assertIn("is a link to somewhere else", out)
+
+    def test_removing_or_refreshing_needs_the_marker(self):
+        other = self.dir / "Somebody_Elses"
+        other.mkdir(); (other / "precious.txt").write_text("keep me")
+        for flags in ((), ("-Remove",), ("-RefreshData",)):
+            with self.subTest(flags=flags):
+                code, out = self.check(other, *flags)
+                self.assertEqual(code, 1)
+                self.assertIn("is not a rehearsal copy", out)
+        (other / ".sdi-rehearsal").write_text("SDI Live rehearsal copy")
+        self.assertEqual(self.check(other, "-Remove"), (0, "SAFE"))
+        self.assertIn("doesn't exist", self.check(self.dir / "never_made", "-Remove")[1])
+
+    def test_a_failed_rehearsal_returns_a_failure(self):
+        bad, good = self.dir / "bad.json", self.dir / "good.json"
+        bad.write_text('{"ok": false, "problems": ["the last renders all failed"]}')
+        good.write_text('{"ok": true, "problems": []}')
+        run = lambda f: subprocess.run([PWSH, "-NoProfile", "-File", str(self.DEPLOY / "Rehearse-SameDay.ps1"),
+                                        "-HealthFile", str(f)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(run(bad).returncode, 1)
+        self.assertIn("REHEARSAL NOT OK", run(bad).stdout)
+        self.assertEqual(run(good).returncode, 0)
+
+    def test_a_rehearsal_can_never_file_packs_send_whatsapp_or_use_the_runner(self):
+        src = (self.DEPLOY / "Install-SameDay-Rehearsal.ps1").read_text(encoding="utf-8")
+        for must in ('"packs_folder" -NotePropertyValue ""', '"estimate_lite_on" -NotePropertyValue $false',
+                     '"estimate_lite_engine_on" -NotePropertyValue $false', '"WA_ACCESS_TOKEN="',
+                     '"SDI_LIVE_RUNNER_ALLOCATED=no"', '"*.db", "*.db-wal", "*.db-shm"', "s.backup(d)",
+                     'PRAGMA integrity_check'):
+            self.assertIn(must, src)
