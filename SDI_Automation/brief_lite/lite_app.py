@@ -3755,6 +3755,7 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
     if me_ and str(b.get("account_manager") or "").strip().lower() in ("", "not known", "unknown", "don't know", "tbc") \
             and not upd.get("account_manager"):
         b["account_manager"] = me_
+    fill_for_role(s, b, upd)
     if me_ and t_override is None and re.match(r"^\W*(me|myself|it'?s me|that'?s me|i am( the contact)?)\W*$", text or "", re.I) \
             and ("customer_name" in (b.get("_asking") or []) or re.search(r"\bcustomer contact\b", _last_bot_line(s["id"]), re.I)):
         upd["customer_name"] = me_
@@ -4081,6 +4082,12 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
     if b.get("_offer_asked") and not b.get("_render_asked") and NOT_YET.search(text or "") \
             and not asks_for_visual(text, b):
         b["_offer_declined"] = 1                              # "not yet": the brief carries on, the offer isn't repeated
+    held_now = bool(t_override is None and HOLD.search(text or "") and not GO_NOW.search(text or ""))
+    if held_now and not any(v.get("kind") == "render" for v in s["visuals"]):
+        b.pop("_render_asked", None)                          # 29 Nov 2026: "hold off" cancels an ask not yet drawn
+        b["_render_held"] = b["_offer_declined"] = 1
+        if intent in ("want_visuals", "more_options"):
+            intent, t["go"] = "answer", False                 # the model's own "draw it" never overrides their hold
     if t_override is None and MODEL3D_ASK.search(text or "") and b.get("size"):
         return model3d_turn(s, ch)
     if t_override is None and (AI_ESTIMATE_ASK.search(text or "") or ESTIMATE_ASK.search(text or "")
@@ -4094,7 +4101,7 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
     if (t_override is None and PRICE_ASK.search(text or "")) or t.get("intent") == "ballpark":
         return ballpark_turn(s, ch)
     asked_views = VIEWS_ASK.search(text or "") and any(v.get("kind") == "render" for v in s["visuals"])
-    render_now = intent not in ("change_visual", "approve_visual") and t_override is None and not asked_views and (
+    render_now = intent not in ("change_visual", "approve_visual") and t_override is None and not asked_views and not held_now and (
         asks_for_visual(text, b) or re.search(r"\b(render|visual|concept)s?\b.{0,20}\b(first|now|please|asap)\b|"
                                                   r"\b(first|now)\b.{0,15}\b(render|visual|concept)", text or "", re.I))
     if render_now:
@@ -5045,6 +5052,25 @@ GO_VISUAL = re.compile(r"\b(crack on|cracking on|generate|visuali[sz]e|draw (it|
                        r"(make|do|draw|give me|create|produce) (me )?(the|a|its|an?) ?(ga|technical|drawing|design|option))\b", re.I)
 NOT_YET = re.compile(r"^\W*((so|ok(ay)?|right|well|um+|erm+|uh)\W+){0,2}(no\b|nope|nah|not (yet|now|just yet)|later|"
                      r"keep going|carry on|hold (off|on)|wait)", re.I)
+# 29 Nov 2026 (review: the AM said "make the visual", then "hold off", then gave warm white lighting - and the voice still
+# drew it): one rule for starting paid work, typed or spoken. The NEWEST decision wins: a hold after an ask cancels it,
+# an ask after a hold starts it. A detail ("warm white lighting") is neither - it updates the brief and waits.
+HOLD = re.compile(r"\b(hold (it |that |fire |the (render|visual|picture|drawing) )?off|hold fire|hold it|not (yet|now|just yet)|"
+                  r"don'?t (draw|render|make|start|do)\b[^.?!]{0,30}\b(yet|now|until)|"
+                  r"(wait|park|pause)\b[^.?!]{0,20}\b(render|visual|picture|drawing|design|that|it)\b|"
+                  r"before you (draw|render|make|start)|not ready (for|to)|leave (the )?(render|visual|picture) (for now|till|until))", re.I)
+
+
+def start_decision(lines, b=None, offered=False):
+    """The AM's newest say on starting a render: 'ask', 'hold' or None. lines = their recent lines, newest first."""
+    for i, x in enumerate(lines):
+        if HOLD.search(x) and not GO_NOW.search(x):
+            return "hold"
+        if asks_for_visual(x, b if i == 0 else None) or client_pack_asked(x):
+            return "ask"
+        if i == 0 and offered and CONFIRM_YES.search(x) and not NOT_YET.search(x):
+            return "ask"
+    return None
 
 
 def this_design_asked(text, s):
@@ -5405,13 +5431,37 @@ def api_rt_tool():
         STOP_RENDERS.pop(s["id"], None)
     # The AM's ask is caught when it's said (Sid calls record_answers or set_pack straight after), and looked for again in
     # their last few lines: Sid asks "a past job, or something new?" before drawing, so the ask is a line or two back.
-    if not s["brief"].get("_render_asked"):
-        heard = _am_lines(s["id"])[:5 if js.get("name") in ("make_concepts", "more_options") else 1]
-        # a plain "yes" is an ask only as the newest line, straight after Sid's offer - never an older yes
-        if any(asks_for_visual(x, s["brief"] if i == 0 else None) or client_pack_asked(x) for i, x in enumerate(heard)) or \
-                (heard and CONFIRM_YES.search(heard[0]) and not NOT_YET.search(heard[0]) and _voice_offered_visual(s["id"])):
-            s["brief"]["_render_asked"] = 1
+    heard = _am_lines(s["id"])[:5 if js.get("name") in ("make_concepts", "more_options") else 1]
+    decision = start_decision(heard, s["brief"], offered=bool(heard) and _voice_offered_visual(s["id"]))
+    if js.get("name") in ("make_concepts", "more_options") and decision == "hold":
+        s["brief"].pop("_render_asked", None)
+        s["brief"]["_render_held"] = 1
+        save_session(s)
+        return jsonify({"slow": False, "output": _said(json.dumps({"error": (
+                f"Not drawn: the AM said to hold off (\"{heard[0][:80] if heard else ''}\"). Keep taking details - they "
+                "update the brief, they are not a go-ahead. Draw only when they ask again ('make the visual now').")}))})
+    if not s["brief"].get("_render_asked") and decision == "ask":
+        s["brief"]["_render_asked"] = 1
+        s["brief"].pop("_render_held", None)
+        save_session(s)
+    # 29 Nov 2026 (James: "it hasn't prompted me for colours"): the essential picture questions come before the first
+    # render on a call too, as in typed chat - once. "Just make it", or asking again after the questions, draws.
+    if js.get("name") == "make_concepts" and s["brief"].get("_render_asked") and not s["brief"].get("_render_q_done") \
+            and not s["brief"].get("_assume") and not any(v.get("kind") == "render" for v in s["visuals"]):
+        gaps_ = convo.render_plan(s["brief"])
+        go_ = any(GO_NOW.search(x) or ASSUME.search(x) or re.search(r"\b(enough (detail|questions|info)|crack on|go ahead|"
+                                                                     r"that'?s (all|enough))\b", x, re.I) for x in heard[:3])
+        newer_ask = bool(heard) and heard[0] != s["brief"].get("_rq_held_line") and asks_for_visual(heard[0])
+        if gaps_ and not go_ and not (s["brief"].get("_rq_held") and newer_ask):
+            s["brief"]["_rq_held"] = 1
+            s["brief"]["_rq_held_line"] = heard[0] if heard else ""
             save_session(s)
+            ask_ = [q for _, q, _ in gaps_][:4]
+            return jsonify({"slow": False, "output": _said(json.dumps({"error": (
+                "Not drawn yet - the essential picture questions come first. Say 'Happy to - a few questions first so "
+                "it's right first time' and ask these ONE AT A TIME: " + " | ".join(ask_) + ". Save each answer with "
+                "record_answers. If the AM says 'just make it' (or asks again once you've asked), call make_concepts "
+                "again and it will draw, filling any gaps as assumed.")}))})
     if js.get("name") in ("make_concepts", "more_options") and not s["brief"].get("_render_asked"):
         last_ = _last_am_line(s["id"])
         return jsonify({"slow": False, "output": _said(json.dumps({"error": (
@@ -7480,6 +7530,41 @@ CLIP = lambda: __import__("lite_search").clip_model()
 
 def who_of(s):
     return _project_name(s.get("project")) or s.get("name") or ""
+
+
+# 29 Nov 2026 (James: "it asks me for a project code - as an account manager I don't generate this number, it is normally
+# generated by either customer service or design"): what each role is never asked, because someone else supplies it.
+# studio_data/roles.json says who is in which role, and can change what each role supplies:
+#   {"default": "account_manager", "people": {"Jane Smith": "customer_service"},
+#    "roles": {"account_manager": {"job_number": "Customer Service or Design"}}}
+# The field is filled "TBC (internal: added by ...)" - never asked, shown that way in the internal brief, left off the
+# client sheet; a number the person does say still replaces it.
+ROLE_FILLED_BY = {"account_manager": {"job_number": "Customer Service or Design"},
+                  "customer_service": {}, "design": {}}
+
+
+def _roles():
+    try:
+        return json.load(open(os.path.join(BASE, "studio_data", "roles.json"), encoding="utf-8")) or {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def role_of(s):
+    r = _roles()
+    me = (who_of(s) or "").strip().lower()
+    people = {str(k).strip().lower(): v for k, v in (r.get("people") or {}).items()}
+    return people.get(me) or r.get("default") or "account_manager"
+
+
+def fill_for_role(s, b, upd=None):
+    role = role_of(s)
+    supplied = dict(ROLE_FILLED_BY.get(role, {}))
+    supplied.update(((_roles().get("roles") or {}).get(role)) or {})
+    for k, who in supplied.items():
+        if who and k in FIELDS and not (upd or {}).get(k) and \
+                str(b.get(k) or "").strip().lower() in ("", "not known", "unknown", "don't know", "tbc"):
+            b[k] = f"TBC (internal: added by {who})"
 
 
 import moodboard              # the real products + the best examples, found online (Andy: "ChatGPT found the best things")

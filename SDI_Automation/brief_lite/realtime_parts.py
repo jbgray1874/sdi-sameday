@@ -180,7 +180,9 @@ TOOLS = [
                     "this for Boots?'): that client, as they said it. Leave out for this brief's client."}}}},
     {"type": "function", "name": "make_concepts",
      "description": "Make the 3D concept render - only after the render questions and past / mix / new are answered (or the AM "
-                    "says just make it). Takes 1-2 minutes; it appears on screen. While it's drawn, ask NOTHING - wait for it.",
+                    "says just make it). The render questions always include colours and graphics, and lighting. If the AM says 'hold off' / "
+                    "'not yet', do NOT call this - later details (e.g. 'warm white lighting') are answers, not a go-ahead; "
+                    "call it only when they ask again. Takes 1-2 minutes; it appears on screen. While it's drawn, ask NOTHING - wait for it.",
      "parameters": {"type": "object", "properties": {
          "output": {"type": "string", "enum": ["3D render", "3D render and technical GA", "GA only"]},
          "n": {"type": "integer", "description": "How many renders the AM asked for (default 1)."},

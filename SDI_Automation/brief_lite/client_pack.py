@@ -108,9 +108,9 @@ UNKNOWN = re.compile(r"^\s*(unknown|not known|n/?a|none|tbc|not given.*|needs co
 def clean(value, session=None, keep_numbers=False):
     """Client-safe text: no money, no other clients' job numbers, no internal '(assumed ...)' notes."""
     t = " ".join(str(value or "").split())
-    if not t or UNKNOWN.match(t):
-        return ""
     t = re.sub(r"\s*\((assumed|as assumed|internal)[^)]*\)", "", t, flags=re.I)
+    if not t or UNKNOWN.match(t):            # 29 Nov 2026: "TBC (internal: added by ...)" is nothing to the client
+        return ""
     if not keep_numbers:
         for ref in (session or {}).get("refs") or []:
             job = str(ref.get("job_no") or "")

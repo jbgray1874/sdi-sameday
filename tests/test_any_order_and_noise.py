@@ -848,7 +848,7 @@ class LettingGoOfAPastJobTests(unittest.TestCase):
         self.who = new_chat()
         _, self.s = say(self.who, "Tesco want a coal bunker", {"client": "Tesco", "unit_type": "coal bunker"})
         self.stub, L.ref_lookup = L.ref_lookup, REF_LOOKUP          # the real look-up, on the small job index
-        self.brief(_render_asked=1)       # 20 Nov 2026: these calls pick up after the AM asked for the visual
+        self.brief(_render_asked=1, _render_q_done=1)   # these calls pick up after the AM asked for the visual (29 Nov: and the picture questions were asked)
 
     def _fresh(self, **attrs):
         if self.S._state.get("con"):
@@ -1092,7 +1092,7 @@ class ASaidJobNumberIsTheJobTests(unittest.TestCase):
         self.who = new_chat()
         _, self.s = say(self.who, "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
         self.stub, L.ref_lookup = L.ref_lookup, REF_LOOKUP          # the real look-up, on the small job index
-        self.brief(_render_asked=1)       # 20 Nov 2026: these calls pick up after the AM asked for the visual
+        self.brief(_render_asked=1, _render_q_done=1)   # these calls pick up after the AM asked for the visual (29 Nov: and the picture questions were asked)
 
     def _fresh(self, **attrs):
         if self.S._state.get("con"):
@@ -2396,7 +2396,7 @@ class TheJobTheVoiceOffersIsTheJobTests(unittest.TestCase):
         _, self.s = say(self.who, "Meta want an eyewear display", {"client": "Meta", "unit_type": "eyewear display"})
         self.stub, L.ref_lookup = L.ref_lookup, REF_LOOKUP
         self.brief(design_route="past", _ref_confirm={"label": "11956 - AI Meta Glasses (2025-08)", "hint": "", "others": []})
-        self.brief(_render_asked=1)       # 20 Nov 2026: these calls pick up after the AM asked for the visual
+        self.brief(_render_asked=1, _render_q_done=1)   # these calls pick up after the AM asked for the visual (29 Nov: and the picture questions were asked)
 
     def _fresh(self, **attrs):
         if self.S._state.get("con"):
@@ -4552,3 +4552,102 @@ class FeetAndInchesTests(unittest.TestCase):
         out, s = say(who, "6ft high, 3ft wide, 18 inches deep", {"size": "6ft x 3ft x 18in"})
         self.assertEqual(s["brief"]["size"], "1829 x 914 x 457 mm")
         self.assertIn("converted from your feet and inches", json.dumps(out))
+
+
+class HoldOffMeansHoldOffTests(NothingIsDrawnUntilTheAMAsksTests):
+    """29 Nov 2026 (review): the AM said "make the visual", then "hold off", then "warm white lighting" - and the voice
+    still drew it. And James: "it hasn't prompted me for colours". One rule for starting paid work, typed or spoken: the
+    newest decision wins, a detail is never a go-ahead, and the essential picture questions come first, once."""
+
+    def _call(self, s, name="make_concepts"):
+        keep = (L._start_turn, L._busy_until_done)
+        L._start_turn = lambda *a, **k: (L.JOBS.__setitem__("fake", {"ch": L.Channel("pending"), "done": True,
+                                          "session": s["id"], "brief": {}, "error": None}), "fake")[1]
+        L._busy_until_done = lambda *a: None
+        try:
+            return json.loads(self.client.post("/api/rt/tool", json={"session": s["id"], "name": name,
+                              "arguments": {"output": "3D render", "design_route": "new"}}).get_json()["output"])
+        finally:
+            L._start_turn, L._busy_until_done = keep
+
+    def _lines(self, s, *lines):
+        for x in lines:
+            L.log_msg(s["id"], "in", x)
+            time.sleep(0.01)                                 # lines are seconds apart on a call
+
+    def test_the_replayed_case_hold_off_then_a_detail_draws_nothing(self):
+        _, s = self.matts_opening()[1:]
+        self._lines(s, "make the visual", "actually hold off on that for now", "warm white lighting")
+        out = self._call(s)
+        self.assertFalse(out.get("started"), out)
+        self.assertIn("hold off", out.get("error", ""))
+        b = L._session_by_id(s["id"])["brief"]
+        self.assertFalse(b.get("_render_asked"))
+        self.assertTrue(b.get("_render_held"))
+
+    def test_asking_again_after_the_hold_goes_ahead(self):
+        _, s = self.matts_opening()[1:]
+        self._lines(s, "make the visual", "hold off", "warm white lighting", "ok that's enough detail, make the visual now")
+        out = self._call(s)
+        self.assertTrue(out.get("started"), out)
+
+    def test_on_a_call_the_colours_are_asked_before_the_first_render(self):
+        _, s = self.matts_opening()[1:]
+        self._lines(s, "make me a visual")
+        out = self._call(s)
+        self.assertFalse(out.get("started"), out)
+        self.assertIn("colours and graphics", out.get("error", ""))
+        self._lines(s, "just make it")                    # "just make it" draws, gaps marked assumed
+        self.assertTrue(self._call(s).get("started"))
+
+    def test_typed_hold_off_cancels_an_ask_not_yet_drawn(self):
+        who, _, s = self.matts_opening()
+        out, s = say(who, "make the visual", {}, "want_visuals")
+        self.assertTrue(s["brief"].get("_render_asked"))
+        out, s = say(who, "hold off on the render for now", {}, "want_visuals")   # the model's own "draw it" too
+        self.assertFalse(s["brief"].get("_render_asked"))
+        out, s = say(who, "warm white lighting", {"lighting": "warm white"})
+        self.assertEqual(self.drawn, [])
+        self.assertFalse(s["brief"].get("_render_asked"))
+        self.assertEqual(s["brief"].get("lighting"), "warm white")
+
+    def test_the_hold_words(self):
+        for x in ("hold off", "actually hold off on that", "not yet", "don't draw it yet", "wait on the render",
+                  "park that for now", "before you draw it, the shelves are glass"):
+            with self.subTest(x=x):
+                self.assertEqual(L.start_decision([x]), "hold")
+        for x in ("warm white lighting", "four shelves", "hold the Taste the Difference range"):
+            with self.subTest(x=x):
+                self.assertIsNone(L.start_decision([x]))
+        self.assertEqual(L.start_decision(["make the visual", "hold off"]), "ask")       # newest first: ask wins
+        self.assertEqual(L.start_decision(["warm white", "hold off", "make the visual"]), "hold")
+
+
+class EachRoleIsAskedOnlyWhatItKnowsTests(unittest.TestCase):
+    """29 Nov 2026 (James: "it asks me for a project code - as an account manager I don't generate this number, it is
+    normally generated by either customer service or design"): the SDI job number is never asked of an AM."""
+
+    def test_an_am_is_never_asked_for_the_job_number(self):
+        who = new_chat()
+        _, s = say(who, "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
+        b = s["brief"]
+        self.assertEqual(b.get("job_number"), "TBC (internal: added by Customer Service or Design)")
+        self.assertNotIn("job_number", [k for k, _, _ in convo.plan(b)])
+        import client_pack
+        self.assertEqual(client_pack.clean(b["job_number"]), "")             # never on the client sheet
+
+    def test_a_number_they_do_say_is_kept(self):
+        who = new_chat()
+        _, s = say(who, "Tesco want a gondola end, job 13456", {"client": "Tesco", "unit_type": "gondola end",
+                                                                 "job_number": "13456"})
+        self.assertEqual(s["brief"].get("job_number"), "13456")
+
+    def test_a_role_file_changes_who_supplies_what(self):
+        keep = L._roles
+        L._roles = lambda: {"default": "customer_service"}
+        try:
+            who = new_chat()
+            _, s = say(who, "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
+            self.assertFalse(str(s["brief"].get("job_number") or "").startswith("TBC"))
+        finally:
+            L._roles = keep
