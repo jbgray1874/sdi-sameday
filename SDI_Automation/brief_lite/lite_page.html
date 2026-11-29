@@ -1305,7 +1305,7 @@ function aiCard(e){if(!e||!e.prices)return null;const gbp=v=>"£"+(+v).toLocaleS
 // 25 Nov 2026 (Matt: "it's jumped straight into pricing without me asking"): quiet = shown when the options appear - worked
 // out in the background, but only a one-line "ready - show it" (and Sid says nothing) until it's tapped; the full cards
 // come straight away only with the client pack, which is when pricing is asked for
-function estCards(j,label){if(j.agreed&&j.agreed.gap_pct!=null)agCard(j.agreed);(j.kind==="ai"?aiCard:qeCard)(j.data);if(j.kind==="ai"&&j.quick)qeCard(j.quick)}
+function estCards(j,label){if(j.agreed&&j.agreed.gap_pct!=null)agCard(j.agreed,label,j.kind==="ai"?j.data:null,j.quick);(j.kind==="ai"?aiCard:qeCard)(j.data);if(j.kind==="ai"&&j.quick)qeCard(j.quick)}
 function autoCard(label,quiet){const chat=sid;const el=block(quiet?`<div class="mstat" style="opacity:.75">Option ${esc(label||"A")}'s estimate is being worked out in the background (internal)…</div>`:
   `<div class="mstat"><span class="spin"></span>Working out the estimate for Option ${esc(label||"A")} - the AI estimate, line by line, with SDI's past jobs as a cross-check. About a minute…</div>`);
  let n=0;const tick=async()=>{if(!el.isConnected||sid!==chat)return;
@@ -1321,10 +1321,13 @@ function autoCard(label,quiet){const chat=sid;const el=block(quiet?`<div class="
  setTimeout(tick,2500);return el}
 // 24 Nov 2026 (James: "a rounded / what we deem accurate number for the client"): the two estimates weighed together -
 // the figure the client pack is built from. Both estimates' cards follow it, with every line.
-function agCard(g){if(!g)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");const conf=String(g.confidence||"").split(" - ");
- return block(`<div class="card bp qe"><div class="ch"><span class="ico">✅</span><b>Estimate for the client pack - internal, not for the client</b></div>
+function agCard(g,label,ai,quick){if(!g)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");const conf=String(g.confidence||"").split(" - ");
+ return block(`<div class="card bp qe"><div class="ch"><span class="ico">✅</span><b>Internal estimate comparison &middot; Option ${esc(label||"A")}</b></div>
   <div class="bpn">${gbp(g.unit)} <span>a unit to make at ${esc(g.qty)}</span><i class="bpc bpc-${esc(conf[0]==="good"?"high":conf[0]==="fair"?"medium":"low")}">${esc(conf[0])}</i></div>
   <div class="bpw">AI estimate ${gbp(g.ai)} · past jobs ${gbp(g.quick)} - ${esc(conf.slice(1).join(" - "))}.${g.check?" <b>Worth checking both before this goes to the client.</b>":""}</div>
+  ${quick?.base?.job?`<div class="bpw">Comparable job: <b>${esc(quick.base.job)}</b> ${esc(quick.base.name||"")}</div>`:""}
+  ${ai?.setup_total!=null?`<div class="bpw">LLM one-off setup: ${gbp(ai.setup_total)} across the run.</div>`:""}
+  ${ai?.risk?`<div class="bpw">Check with estimating: ${esc(ai.risk)}</div>`:""}
   <div class="bpf">Cost before margin. The client pack shows this with the margin built in, rounded; the workings stay on SDI's pricing sheet.</div></div>`)}
 function qeCard(q){if(!q||!q.base)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");const sg=v=>(v<0?"−":"+")+gbp(Math.abs(v));
  const conf=String(q.confidence||"").split(" - ")[0],b=q.base;
@@ -1342,30 +1345,17 @@ function bpCard(bp){if(!bp)return null;const gbp=v=>"£"+Math.round(+v).toLocale
   <div class="bpn">${gbp(bp.low)} - ${gbp(bp.high)} <span>a unit${bp.qty?" at "+esc(bp.qty)+" units":""}</span><i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
   <div class="bpw">Worked out from:<ul>${rows}</ul>${esc(bp.method||"")}${bp.director?`<br>The design director's reading for this design: ${esc(bp.director)}`:""}</div>
   <div class="bpf">A guide from SDI's past prices, not an estimate. For a line-by-line breakdown, ask for an AI estimate.</div></div>`)}
-// 29 Nov 2026 (James: "should it be a little video also?"): the same model, turned once round in 8 seconds and recorded on
-// this phone or PC as a video (MP4 where it can, else WebM) - free, and exact to the brief's size. Kept in the chat.
-const CAN_RECORD=!!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream);
 function m3dCard(m,cap,label){if(!m||!m.parts)return null;const id="m3d"+Math.random().toString(36).slice(2,8);
- const el=block(`<div class="card m3d"><div class="ch"><span class="ico">🧊</span>${md(cap||"3D model")}</div><canvas id="${id}" width="720" height="540" aria-label="3D model of the unit - drag to turn it"></canvas><div class="m3dh">Drag to turn it &middot; double-tap to reset</div>${CAN_RECORD?`<div class="acts" style="margin-top:6px"><button class="btn" type="button" data-a="turn">🎬 Record turntable (8 s)</button></div>`:""}</div>`);
- setTimeout(()=>m3dRun(document.getElementById(id),m),0);if(label)real3d(el,label);
- const rb=el.querySelector('[data-a="turn"]');if(rb)rb.onclick=()=>recordTurntable(document.getElementById(id),label||"A",rb);return el}
-async function recordTurntable(cv,label,btn){const c=cv&&cv._m3d;if(!c||btn.disabled)return;
- const types=["video/mp4;codecs=avc1","video/mp4","video/webm;codecs=vp9","video/webm"];
- const type=types.find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||"";
- btn.disabled=true;btn.textContent="Recording…";
- let stream,rec;try{stream=cv.captureStream(30);rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:4000000}:undefined)}
- catch(e){btn.disabled=false;btn.textContent="🎬 Record turntable (8 s)";toast("This browser can't record the turntable - try Chrome or Edge.");return}
- const chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};const stopped=new Promise(r=>rec.onstop=r);rec.start(250);
- const T=8000,t0=performance.now(),y0=-0.6;
- await new Promise(res=>{const step=now=>{const k=Math.min(1,(now-t0)/T);c.set(y0+k*2*Math.PI);k<1?requestAnimationFrame(step):res()};requestAnimationFrame(step)});
- rec.stop();await stopped;stream.getTracks().forEach(t=>t.stop());c.resume();
- const mime=String(rec.mimeType||type||"video/webm").split(";")[0],blob=new Blob(chunks,{type:mime});
- btn.textContent="Saving…";let j=null;
- try{j=await fetch(`/api/turntable/${sid}?label=${encodeURIComponent(label)}`,{method:"POST",headers:{"Content-Type":mime},body:blob}).then(r=>r.ok?r.json():null)}catch(e){}
- videoCard(j&&j.url?j.url:URL.createObjectURL(blob),`Turntable - Option ${label} (8 seconds)`);
- if(!j)toast("The video is here, but it couldn't be saved to the chat - download it now.");
- btn.disabled=false;btn.textContent="🎬 Record turntable (8 s)"}
-function videoCard(url,cap){return block(`<div class="card"><div class="ch"><span class="ico">🎬</span>${esc(cap||"Turntable")}</div><video src="${url}" controls playsinline loop muted style="width:100%;border-radius:10px;background:#F4F4F0"></video><div class="acts" style="margin-top:6px"><a class="btn" href="${url}" download>⬇ Download</a></div></div>`)}
+ const el=block(`<div class="card m3d"><div class="ch"><span class="ico">🧊</span>${md(cap||"3D model")}</div><canvas id="${id}" width="720" height="540" aria-label="3D model of the unit - drag to turn it"></canvas><div class="m3dh">Drag to turn it &middot; double-tap to reset</div></div>`);
+ setTimeout(()=>{
+  const cv=document.getElementById(id);
+  if(!cv)return;
+  m3dRun(cv,m);
+  if(cv.captureStream&&window.MediaRecorder&&["video/mp4","video/webm"].some(t=>MediaRecorder.isTypeSupported(t))){
+   const button=document.createElement("button");button.className="btn";button.textContent="🎬 Record turntable (block model, 6 s)";
+   cv.parentElement.appendChild(button);button.onclick=()=>exportTurntable(button,m,label);
+  }
+ },0);if(label)real3d(el,label);return el}
 // 25 Nov 2026 (James: "use the 3D service for now"): the real, textured 3D model of the design, made from its render by
 // Meshy on the server, swapped in for the block model when it's ready - turned by mouse or finger with Google's
 // <model-viewer>. Nothing changes when the service is off or fails: the block model stays.
@@ -1379,7 +1369,8 @@ function real3d(el,label){const chat=sid;let n=0;
   if(j.status==="done"&&j.url){try{await mvReady()}catch(e){return}
    const cv=el.querySelector("canvas"),h=el.querySelector(".m3dh");if(!cv)return;
    const mv=document.createElement("model-viewer");mv.setAttribute("src",j.url);if(j.thumb)mv.setAttribute("poster",j.thumb);
-   ["camera-controls","auto-rotate","touch-action"].forEach(a=>mv.setAttribute(a,a==="touch-action"?"pan-y":""));
+   if(!matchMedia("(prefers-reduced-motion: reduce)").matches)mv.setAttribute("auto-rotate","");
+   ["camera-controls","touch-action"].forEach(a=>mv.setAttribute(a,a==="touch-action"?"pan-y":""));
    mv.setAttribute("shadow-intensity","1");mv.setAttribute("exposure","1.1");mv.setAttribute("alt","The design in 3D - drag to turn it");
    mv.style.cssText="width:100%;height:440px;background:#F4F4F0;border-radius:12px";cv.replaceWith(mv);
    if(h)h.innerHTML="The real 3D model of the design, made from its render &middot; drag to turn it, pinch or scroll to zoom";return}
@@ -1405,10 +1396,10 @@ function m3dOrder(parts,v){const n=parts.length,lo=parts.map(p=>[p.x,p.y,p.z]),h
  const rank=new Map();out.forEach((i,r)=>rank.set(parts[i],r));return rank}
 function m3dRot(a,yaw,pitch){const [x,y,z]=a,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
  const x1=x*cy+z*sy,z1=-x*sy+z*cy;return [x1,y*cp-z1*sp,y*sp+z1*cp]}
-function m3dRun(cv,m){if(!cv||!m)return;const ctx=cv.getContext("2d"),faces=m3dFaces(m),S=Math.max(...m.size);
- let yaw=-0.6,pitch=0.3,auto=true,drag=null;const L=[0.45,0.75,0.5];
+function modelPainter(cv,m){const ctx=cv.getContext("2d"),faces=m3dFaces(m),S=Math.max(...m.size);
+ const L=[0.45,0.75,0.5];
  const shade=(hex,k)=>{const n=parseInt(String(hex).slice(1),16);const f=v=>Math.round(Math.min(255,v*k));return `rgb(${f(n>>16)},${f(n>>8&255)},${f(n&255)})`};
- function draw(){const w=cv.width,h=cv.height,sc=Math.min(w,h)*0.7/S;ctx.fillStyle="#F4F4F0";ctx.fillRect(0,0,w,h);
+ return function draw(yaw,pitch){const w=cv.width,h=cv.height,sc=Math.min(w,h)*0.7/S;ctx.fillStyle="#F4F4F0";ctx.fillRect(0,0,w,h);
   const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),rank=m3dOrder(m.parts,[-sy*cp,sp,cy*cp]);
   const list=[];for(const f of faces){const n=m3dRot(f.n,yaw,pitch);if(n[2]<=0.0001)continue;const pr=f.p.map(q=>m3dRot(q,yaw,pitch));
    list.push({pr,n,c:f.c,z:rank.get(f.box),fz:pr.reduce((a,q)=>a+q[2],0)/4})}
@@ -1416,12 +1407,60 @@ function m3dRun(cv,m){if(!cv||!m)return;const ctx=cv.getContext("2d"),faces=m3dF
   for(const f of list){const k=0.6+0.5*Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]);ctx.beginPath();
    f.pr.forEach((q,i)=>{const X=w/2+q[0]*sc,Y=h/2-q[1]*sc;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
    ctx.fillStyle=shade(f.c,k);ctx.fill();ctx.strokeStyle="rgba(0,0,0,.28)";ctx.lineWidth=1;ctx.stroke()}}
- function tick(){if(!cv.isConnected)return;if(auto){yaw+=0.006;draw()}requestAnimationFrame(tick)}
+}
+function m3dRun(cv,m){if(!cv||!m)return;
+ const paint=modelPainter(cv,m);
+ let yaw=-0.6,pitch=0.3,auto=!matchMedia("(prefers-reduced-motion: reduce)").matches,drag=null,frame=0,last=0;
+ function tick(now){
+  frame=0;if(!cv.isConnected||!auto)return;
+  if(!last||now-last>=32){yaw+=last?Math.min(now-last,100)*0.00036:0;paint(yaw,pitch);last=now}
+  frame=requestAnimationFrame(tick);
+ }
  cv.addEventListener("pointerdown",e=>{auto=false;drag=[e.clientX,e.clientY,yaw,pitch];try{cv.setPointerCapture(e.pointerId)}catch(_){}});
- cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));draw()});
- cv.addEventListener("pointerup",()=>{drag=null});cv.addEventListener("dblclick",()=>{yaw=-0.6;pitch=0.3;auto=true});
- cv._m3d={set(y){auto=false;yaw=y;pitch=0.3;draw()},resume(){auto=true}};   // the turntable recording turns it
- draw();tick()}
+ cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));paint(yaw,pitch)});
+ cv.addEventListener("pointerup",()=>{drag=null});cv.addEventListener("pointercancel",()=>{drag=null});
+ cv.addEventListener("dblclick",()=>{yaw=-0.6;pitch=0.3;last=0;paint(yaw,pitch);auto=!matchMedia("(prefers-reduced-motion: reduce)").matches;if(auto&&!frame)frame=requestAnimationFrame(tick)});
+ paint(yaw,pitch);if(auto)frame=requestAnimationFrame(tick)
+}
+function exportTurntable(button,model,label){
+ const canvas=document.createElement("canvas");canvas.width=960;canvas.height=720;
+ const paint=modelPainter(canvas,model),chunks=[];
+ let stream,rec,frame,timer,failed=false;
+ button.disabled=true;button.textContent="Recording 6-second turntable…";
+ function cleanup(){
+  cancelAnimationFrame(frame);clearTimeout(timer);
+  if(stream)stream.getTracks().forEach(track=>track.stop());
+  button.disabled=false;button.textContent="🎬 Record turntable (block model, 6 s)";
+ }
+ try{
+  const mimeType=["video/mp4","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+  paint(-0.6,0.3);stream=canvas.captureStream(30);rec=new MediaRecorder(stream,{mimeType});
+  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+  rec.onerror=()=>{failed=true;cleanup();toast("Turntable recording failed. Please try again.")};
+  rec.onstop=()=>{
+   cleanup();if(failed||!button.isConnected||!chunks.length)return;
+   const file=new Blob(chunks,{type:rec.mimeType}),url=URL.createObjectURL(file);
+   // 29 Nov 2026: kept with the chat as well (out/, a message), shown as a video - and again when the chat is reopened
+   const mime=String(file.type||"video/webm").split(";")[0];
+   fetch(`/api/turntable/${sid}?label=${encodeURIComponent(label||"A")}`,{method:"POST",headers:{"Content-Type":mime},body:file})
+    .then(r=>r.ok?r.json():null).then(j=>videoCard(j&&j.url?j.url:url,`Turntable - Option ${label||"A"} (block model)`))
+    .catch(()=>{videoCard(url,`Turntable - Option ${label||"A"} (block model)`);toast("The turntable couldn't be saved to the chat - use Save to keep it.")});
+   const link=document.createElement("a");link.className="btn";link.textContent="Save block-model turntable";
+   link.href=url;link.download="SDI-model-"+String(label||"concept").replace(/[^a-z0-9_-]/gi,"")+"."+ (file.type.includes("mp4")?"mp4":"webm");
+   button.replaceWith(link);
+   const observer=new MutationObserver(()=>{if(!link.isConnected){URL.revokeObjectURL(url);observer.disconnect()}});
+   observer.observe(log,{subtree:true,childList:true});
+  };
+  rec.start();const start=performance.now();
+  function animate(now){if(rec.state!=="recording")return;
+   if(!button.isConnected||document.hidden){failed=true;rec.stop();return}
+   paint(-0.6+2*Math.PI*Math.min(1,(now-start)/6000),0.3);frame=requestAnimationFrame(animate);
+  }
+  frame=requestAnimationFrame(animate);
+  timer=setTimeout(()=>{if(document.hidden)failed=true;if(rec.state==="recording")rec.stop()},6000);
+ }catch(e){cleanup();toast("This browser could not record the turntable.")}
+}
+function videoCard(url,cap){return block(`<div class="card"><div class="ch"><span class="ico">🎬</span>${esc(cap||"Turntable")}</div><video src="${url}" controls playsinline loop muted style="width:100%;border-radius:10px;background:#F4F4F0"></video><div class="acts" style="margin-top:6px"><a class="btn" href="${url}" download>⬇ Download</a></div></div>`)}
 function row(html,me){const d=document.createElement("div");d.className="row"+(me?" me":"");d.innerHTML=(me?"":avHtml())+`<div class="bub">${html}</div>`;log.appendChild(d);if(!me&&vnReply)vnAttach(d);scrollEnd();return d}
 function block(html){const d=document.createElement("div");d.className="block";d.innerHTML=html;log.appendChild(d);scrollEnd();return d}
 function zoomable(url,cap){gallery.push({url,cap});return gallery.length-1}

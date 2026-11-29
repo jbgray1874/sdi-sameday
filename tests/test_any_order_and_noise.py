@@ -5133,8 +5133,9 @@ class TurntableVideoTests(unittest.TestCase):
         self.assertEqual(c.post("/api/turntable/nochat", data=b"x", content_type="video/mp4").status_code, 404)
 
     def test_the_page_records_and_replays_it(self):
-        self.assertIn("Record turntable (8 s)", PAGE)
-        self.assertIn("cv.captureStream(30)", PAGE)
+        self.assertIn("Record turntable (block model, 6 s)", PAGE)
+        self.assertIn("canvas.captureStream(30)", PAGE)
+        self.assertIn("fetch(`/api/turntable/${sid}?label=", PAGE)
         self.assertIn('if(m.url&&/\\.(mp4|webm)$/i.test(m.media||"")){videoCard(m.url,m.text);continue}', PAGE)
 
 

@@ -412,7 +412,10 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
     pages = []
 
     def cover(c, n, total):
-        image(c, hero, 0, 0, W, H, cover=True)
+        band_h = 58 * mm
+        logos = os.path.isfile(badge) or (client_logo and os.path.isfile(client_logo))
+        top_margin = M + 26 * mm if logos else M
+        image(c, hero, M, band_h + 3 * mm, W - 2 * M, H - top_margin - band_h - 3 * mm)
         c.setFillColor(DARK)
         c.rect(0, 0, W, 58 * mm, fill=1, stroke=0)
         c.setFillColor(YELLOW)
