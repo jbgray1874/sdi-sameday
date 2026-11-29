@@ -104,7 +104,22 @@ def _load():
     """The job index (projects.db): plain SQL, quick, no GPU. Everything that finds a past job needs only this."""
     with _lock:
         if _state:
-            return _state
+            # 29 Nov 2026 (proposal 3): a new past-jobs index put in place is picked up at the next search - checked at
+            # most once a minute - so the daily copy needs no restart. The pictures go with it (row n = picture n).
+            if time.time() - _state.get("checked", 0) < 60 or _state.get("path") != JOBS_DB:
+                return _state
+            _state["checked"] = time.time()
+            try:
+                if os.path.getmtime(JOBS_DB) == _state.get("mtime"):
+                    return _state
+            except OSError:
+                return _state
+            print("past-jobs index changed on disk - loading the new one", flush=True)
+            try:
+                _state["con"].close()
+            except Exception:                                # noqa: BLE001
+                pass
+            _state.clear(); _pic.clear()
         if not os.path.exists(JOBS_DB):       # never let sqlite make an empty one in its place
             raise FileNotFoundError(f"no job index: {JOBS_DB} is missing")
         con = _Jobs(JOBS_DB)
@@ -112,7 +127,8 @@ def _load():
         df = Counter()
         for (txt,) in con.execute("SELECT name || ' ' || COALESCE(titles,'') FROM projects"):
             df.update(set(re.findall(r"[a-z0-9&]{2,}", norm(txt))))
-        _state.update(con=con, df=df, n_jobs=sum(1 for _ in con.execute("SELECT 1 FROM projects")))
+        _state.update(con=con, df=df, n_jobs=sum(1 for _ in con.execute("SELECT 1 FROM projects")),
+                      path=JOBS_DB, mtime=os.path.getmtime(JOBS_DB), checked=time.time())
         return _state
 
 

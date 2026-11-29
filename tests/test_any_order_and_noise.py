@@ -5019,3 +5019,92 @@ class TheHealthPageTests(unittest.TestCase):
 
     def test_renders_are_timed(self):
         self.assertTrue(hasattr(L.make_visual, "__wrapped__") or "make_visual" in str(L.make_visual))
+
+
+import sqlite3                                                            # noqa: E402
+
+
+class CheckedIndexRefreshTests(unittest.TestCase):
+    """29 Nov 2026 (proposal 3): a new index is built beside the live one and checked before it goes live; a failed
+    check changes nothing; a new past-jobs index is picked up without a restart."""
+
+    def setUp(self):
+        import refresh_index
+        self.R = refresh_index
+        self.dir = Path(tempfile.mkdtemp(prefix="refresh-"))
+        (self.dir / "live").mkdir(); (self.dir / "new").mkdir()
+        _past_jobs_index(self.dir / "live"); _past_jobs_index(self.dir / "new")
+        self.live, self.new = str(self.dir / "live" / "projects.db"), str(self.dir / "new" / "projects.db")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _sql(self, path, q, *args):
+        con = sqlite3.connect(path); con.execute(q, args); con.commit(); con.close()
+
+    def test_a_sound_new_index_passes(self):
+        self.assertEqual(self.R.check_jobs(self.new, self.live), [])
+
+    def test_a_truncated_or_corrupt_index_fails(self):
+        self._sql(self.new, "DELETE FROM projects WHERE job_no='10474'")
+        self._sql(self.new, "UPDATE projects SET name='garbled' WHERE job_no='12148'")
+        p = self.R.check_jobs(self.new, self.live)
+        self.assertTrue(any("more than 5% fewer" in x for x in p), p)
+        self.assertTrue(any("10474 is in the live index but missing" in x for x in p), p)
+        self.assertTrue(any("12148 is named differently" in x for x in p), p)
+        (self.dir / "bad.db").write_text("not a database")
+        self.assertIn("won't open", self.R.check_jobs(str(self.dir / "bad.db"), self.live)[0])
+
+    def test_an_older_index_fails(self):
+        self._sql(self.new, "UPDATE projects SET last_date='2020-01-01'")
+        self.assertTrue(any("is older than the live one's" in x for x in self.R.check_jobs(self.new, self.live)))
+
+    def test_known_searches_from_the_servers_own_list(self):
+        from unittest.mock import patch
+        with patch.object(self.R, "_cases", return_value={"jobs": [
+                {"text": "forecourt bunker", "client": "Tesco", "expect": "12148"},
+                {"text": "forecourt bunker", "client": "Tesco", "expect": "99999"}]}):
+            p = self.R.check_jobs(self.new, self.live)
+        self.assertEqual(p, ["'forecourt bunker' no longer finds job 99999 in its top five"])
+
+    def test_estimates_built_beside_and_swapped_only_when_sound(self):
+        import build_estimates
+        from unittest.mock import patch
+        live = str(self.dir / "knowledge.db")
+        con = sqlite3.connect(live)
+        con.execute("CREATE TABLE estimates (path TEXT PRIMARY KEY, job_no TEXT, unit_cost REAL)")
+        con.executemany("INSERT INTO estimates VALUES (?,?,?)", [(str(self.dir / f"{i}.xls"), str(12000 + i), 100.0)
+                                                                  for i in range(40)])
+        con.commit(); con.close()
+        for i in range(40):
+            (self.dir / f"{i}.xls").write_text("x")
+        keep = build_estimates.DB
+        try:
+            build_estimates.DB = live
+            with patch.object(build_estimates, "main", lambda: None), patch.object(self.R, "say", lambda line: None):
+                self.assertEqual(self.R.refresh_estimates(), 0)
+                self.assertTrue(os.path.exists(live.replace(".db", ".prev.db")))
+                build_estimates.DB = live
+                for i in range(10):                             # a quarter of the sheets vanish from K: at once
+                    (self.dir / f"{i}.xls").unlink()
+                before = os.path.getmtime(live)
+                self.assertEqual(self.R.refresh_estimates(), 2)  # refused: the live index keeps serving
+                self.assertEqual(os.path.getmtime(live), before)
+        finally:
+            build_estimates.DB = keep
+
+    def test_a_new_past_jobs_index_is_picked_up_without_a_restart(self):
+        import lite_search as S
+        keep = (S.JOBS_DB, dict(S._state))
+        try:
+            S.JOBS_DB = self.live; S._state.clear()
+            self.assertEqual(S._load()["n_jobs"], 3)
+            con = sqlite3.connect(self.live)
+            con.execute("INSERT INTO projects (job_no, name) VALUES ('13000', '13000 - New Job')"); con.commit(); con.close()
+            os.utime(self.live, (time.time() + 5, time.time() + 5))
+            S._state["checked"] = 0
+            self.assertEqual(S._load()["n_jobs"], 4)
+        finally:
+            if S._state.get("con"):
+                S._state["con"].close()
+            S.JOBS_DB = keep[0]; S._state.clear(); S._state.update(keep[1])

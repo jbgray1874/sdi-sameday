@@ -14,6 +14,16 @@ import os, re, sqlite3, sys, time, json
 from datetime import datetime, timedelta
 
 ROOT = r"K:\Estimating\Completed\Manual Estimates"
+
+
+def real(p):
+    """K:\... as this session can open it: the K: letter where it is mapped, else its share (29 Nov 2026: the nightly
+    refresh runs as SYSTEM, where K: is not mapped)."""
+    try:
+        import lite_search
+        return lite_search.real_path(p)
+    except Exception:                                        # noqa: BLE001
+        return p
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "knowledge.db")
 
@@ -137,8 +147,9 @@ def main(limit=None):
     known = {p: m for p, m in con.execute("SELECT path, mtime FROM estimates")}
     n = done = bad = 0
     t0 = time.time()
-    for year in sorted(os.listdir(ROOT)):
-        ydir = os.path.join(ROOT, year)
+    root = real(ROOT)
+    for year in sorted(os.listdir(root)):
+        ydir = os.path.join(root, year)
         if not os.path.isdir(ydir):
             continue
         for dirpath, dirnames, files in os.walk(ydir):
