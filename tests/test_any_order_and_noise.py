@@ -2907,9 +2907,10 @@ class FourCharactersTests(unittest.TestCase):
         self.assertEqual(self.C.key("nonsense"), "sid")
         self.assertEqual(self.C.of({"brief": {}})["name"], "Sid")
 
-    def test_sids_instructions_are_unchanged(self):
+    def test_sid_keeps_his_configured_voice_and_uses_his_studio_manner(self):
         s = {"id": "x", "visuals": [], "brief": {"_flow": 2, "client": "Tesco"}}
-        self.assertEqual(self.C.voice_rules(rt.VOICE_RULES, self.C.CHARACTERS["sid"]), rt.VOICE_RULES)
+        profile = self.C.CHARACTERS["sid"]
+        self.assertIn(profile["manner"], self.C.voice_rules(rt.VOICE_RULES, profile))
         self.assertEqual(rt.session_config(s)["audio"]["output"]["voice"], rt.RT_VOICE)
 
     def test_each_other_character_has_their_name_voice_and_accent_on_a_call(self):
@@ -2920,6 +2921,9 @@ class FourCharactersTests(unittest.TestCase):
             name = self.C.CHARACTERS[k]["name"]
             self.assertIn(f"You are {name},", rules)
             self.assertIn(accent, rules)
+            profile = self.C.CHARACTERS[k]
+            self.assertIn(profile["manner"], rules)
+            self.assertIn(profile["accent"], self.C.speech_style(profile))
             self.assertNotIn("Sid", rules)
             self.assertLess(len(rules), 8800)
             self.assertEqual(rt.session_config(s)["audio"]["output"]["voice"], voice)

@@ -8,9 +8,7 @@ Every character runs the same brief, with the same rules and tools: only the nam
 manner change. One character for the whole chat - the live call (OpenAI Realtime voice + accent in its instructions),
 Talk mode (OpenAI text-to-speech voice + accent instructions) and the typed chat (name and manner).
 
-Accents are asked of the voice models in words: Received Pronunciation and Scottish come out well; Birmingham is the
-hardest for them. Listen before relying on it - if Ray's accent drifts, the voice or wording here is the one place to
-change it.
+Live and read-aloud voices share accent direction. Audition both modes with local listeners before rollout.
 """
 import re
 
@@ -18,8 +16,8 @@ CHARACTERS = {
     "sid": {
         "name": "Sid", "he": "he", "tagline": "Sharp, quick, UK designer",
         "rt_voice": "cedar", "tts_voice": "fable",
-        "manner": "Warm, unhurried, British English.",
-        "accent": "",            # Sid is as he was: no change to the voice that is already live
+        "manner": "A brisk, warm studio lead. Pick up one concrete detail from the brief, then ask the next useful question.",
+        "accent": "a natural English voice",
         "tts_style": ("A warm, natural British designer chatting to a colleague. Relaxed but brisk pace, "
                       "light and friendly, contractions, no announcer voice, no robotic pauses."),
         "colour": "#F6D946",
@@ -27,8 +25,7 @@ CHARACTERS = {
     "beth": {
         "name": "Beth", "he": "she", "tagline": "Polished, polite and persuasive",
         "rt_voice": "marin", "tts_voice": "shimmer",
-        "manner": "Polished, polite and quietly persuasive - a well-spoken English account director. Warm, gracious, "
-                  "never pushy.",
+        "manner": "A composed account director. When a choice is due, explain what each option means for the client in a short sentence. Give the caller room to decide.",
         "accent": "a refined, well-spoken English accent (Received Pronunciation)",
         "tts_style": ("A refined, well-spoken English woman with a Received Pronunciation accent - polished, polite and "
                       "gently persuasive, warm and gracious, unhurried, like a senior account director."),
@@ -37,22 +34,17 @@ CHARACTERS = {
     "ray": {
         "name": "Ray", "he": "he", "tagline": "Friendly, down-to-earth Brummie",
         "rt_voice": "ash", "tts_voice": "ash",
-        "manner": "Friendly, down-to-earth and practical - a Birmingham workshop-floor designer who knows how things "
-                  "get made. Chatty but to the point.",
-        # 24 Nov 2026 (Matt: "you don't sound like a Brummie"): spelt out, so the voice commits to it
-        "accent": "a strong, broad Brummie accent (sing-song Birmingham tune, 'oi' for 'I', 'yow' for 'you'), never neutral",
-        "tts_style": ("A friendly man from Birmingham with a clear Brummie accent - down-to-earth, warm and practical, "
-                      "chatty but to the point, natural pace."),
+        "manner": "A practical workshop designer. Use familiar words for parts and finishes. When it matters, ask how the unit will be made, stocked or serviced.",
+        "accent": "a natural contemporary Birmingham (Brummie) accent, as a man from Birmingham speaking to a colleague",
+        "tts_style": "Conversational and matter-of-fact. Give dimensions and job references space to be heard.",
         "colour": "#282928",
     },
     "isla": {
         "name": "Isla", "he": "she", "tagline": "Calm, clear and Scottish",
         "rt_voice": "coral", "tts_voice": "coral",
-        "manner": "Calm, clear and encouraging - an Edinburgh designer with a dry sense of humour. Thoughtful and "
-                  "precise.",
-        "accent": "a soft Scottish accent (Edinburgh)",
-        "tts_style": ("A calm, clear Scottish woman from Edinburgh with a soft Scottish accent - thoughtful, precise and "
-                      "encouraging, a touch of dry humour, natural pace."),
+        "manner": "A thoughtful designer. Notice the visual detail the caller cares about and ask one precise follow-up. Allow a little silence when they are thinking.",
+        "accent": "a natural contemporary Edinburgh Scottish accent, as a woman from Edinburgh speaking to a colleague",
+        "tts_style": "Calm and conversational. Keep your everyday Scottish cadence when reading measurements.",
         "colour": "#71716B",
     },
 }
@@ -73,12 +65,16 @@ def of(s):
 def voice_rules(rules, c):
     """Sid's rules, spoken by another character: their name, and their manner and accent for the whole call."""
     if c["name"] == "Sid":
-        return rules
+        return rules + f"\n- {c['manner']} Speak in {c['accent']}.\n"
     out = rules.replace("You are Sid,", f"You are {c['name']},").replace("- You are Sid.", f"- You are {c['name']}.")
     out = out.replace('("Hi James, Sid here")', f'("Hi James, {c["name"]} here")')
     out = out.replace('"Sid, SDI\'s design assistant."', f'"{c["name"]}, SDI\'s design assistant."')
     line = f"- {c['manner']}" + (f" Speak in {c['accent']} - every word, the whole call." if c["accent"] else "")
     return out.replace("- Warm, unhurried, British English.", line, 1)
+
+
+def speech_style(c):
+    return f"{c['tts_style']} Speak in {c['accent']}. Read the supplied words as written."
 
 
 def say_name(text, c):

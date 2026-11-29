@@ -7191,8 +7191,6 @@ def api_tts():
 
 TTS_MODEL = os.environ.get("LITE_TTS_MODEL", "gpt-4o-mini-tts")
 TTS_VOICE = os.environ.get("LITE_TTS_VOICE", "fable")
-TTS_STYLE = ("A warm, natural British designer chatting to a colleague. Relaxed but brisk pace, light and "
-             "friendly, contractions, no announcer voice, no robotic pauses.")
 
 
 def natural_tts(text, sid=None, strict=False, character=None):
@@ -7208,10 +7206,11 @@ def natural_tts(text, sid=None, strict=False, character=None):
         s_ = _session_by_id(sid)
         character = ((s_ or {}).get("brief") or {}).get("_character")
     ck = characters.key(character)
-    voice_, style_ = (TTS_VOICE, TTS_STYLE) if ck == "sid" else (characters.CHARACTERS[ck]["tts_voice"],
-                                                              characters.CHARACTERS[ck]["tts_style"])
-    mp3 = os.path.join(d, "oa_" + hashlib.md5((voice_ + ("" if ck == "sid" else style_) + clean).encode()).hexdigest()[:16]
-                       + ".mp3")
+    profile = characters.CHARACTERS[ck]
+    voice_ = TTS_VOICE if ck == "sid" else profile["tts_voice"]
+    style_ = characters.speech_style(profile)
+    cache_key = json.dumps([TTS_MODEL, voice_, style_, clean], ensure_ascii=False)
+    mp3 = os.path.join(d, "oa_" + hashlib.sha256(cache_key.encode()).hexdigest()[:24] + ".mp3")
     if os.path.exists(mp3):
         return mp3
     # 17 Nov 2026 (James: "we CANNOT fall back"): talk mode asks with strict=1. Sid's voice is OpenAI's; if it can't be made

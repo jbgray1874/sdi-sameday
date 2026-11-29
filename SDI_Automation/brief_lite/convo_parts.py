@@ -881,8 +881,7 @@ def converse(s, text, fast=False):
             + f"\nCONVERSATION:\n{history(s['id'])}\n\nNEW MESSAGE FROM AM: {text}")
     import characters                      # 21 Nov 2026: Sid, Beth, Ray or Isla - the one the AM picked
     c_ = characters.of(s)
-    if c_["name"] != "Sid":
-        system = characters.say_name(system, c_) + f"\nYOUR MANNER: {c_['manner']}\n"
+    system = characters.say_name(system, c_) + f"\nYOUR MANNER: {c_['manner']} Use standard written British English.\n"
     client = anthropic.Anthropic(timeout=150, max_retries=1)
     msgs = [{"role": "user", "content": user}]
     if not fast:
