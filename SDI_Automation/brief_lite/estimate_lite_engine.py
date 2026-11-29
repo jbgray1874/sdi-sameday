@@ -50,16 +50,26 @@ def _num(v, default=0.0):
         return default
 
 
-def _ops_for(plan, description):
-    """The route lines that name this part (the AI writes "part": "side panels" etc.)."""
-    d = (description or "").lower()
-    out = set()
-    for o in plan.get("operations") or []:
-        part = str(o.get("part") or "").lower()
-        name = str(o.get("operation") or "").lower()
-        if part and (part in d or d in part):     # the whole name - "shelf front rail" is not the shelf
-            out.add(name)
-    return out
+def _route_for(plan, description):
+    """Prefer a named bill-of-materials part. Allow an abbreviation only when it identifies one part."""
+    def normal(name):
+        return " ".join(str(name or "").casefold().split())
+
+    wanted = normal(description)
+    names = {normal(p.get("description")) for group in ("sheet_parts", "wire_parts", "other_sheet", "bought_in")
+             for p in plan.get(group) or [] if p.get("description")}
+    matched = []
+    for row in plan.get("operations") or []:
+        part = normal(row.get("part"))
+        if not part:
+            continue
+        if part in names:
+            targets = {part}
+        else:
+            targets = {name for name in names if part in name or name in part}
+        if targets == {wanted}:
+            matched.append(row)
+    return matched
 
 
 # The engine's concept-read contract (ClaudeVision src/concept_scan.py, checked 29 Nov 2026 against main-2026):
@@ -74,12 +84,11 @@ _BOARD = ("mdf", "mfmdf", "ply", "plywood", "chipboard", "timber", "wood", "oak"
 _GRAPHIC = ("graphic", "print", "vinyl", "decal", "sticker", "header card", "poster")
 
 
-def _folds_for(plan, description, qty):
+def _folds_for(route, qty):
     """How many press-brake folds ONE of this part has: the AI's Folding line is 'parts x bends' per unit."""
-    d = (description or "").lower()
-    for o in plan.get("operations") or []:
-        name, part = str(o.get("operation") or "").lower(), str(o.get("part") or "").lower()
-        if ("fold" in name or "brake" in name) and part and (part in d or d in part):
+    for o in route:
+        name = str(o.get("operation") or "").lower()
+        if "fold" in name or "brake" in name:
             return max(0, int(round(_num(o.get("qty")) / max(1, qty))))
     return 0
 
@@ -91,8 +100,9 @@ def answer_from_plan(plan, brief_text="", size_mm=None):
     for p in plan.get("sheet_parts") or []:
         qty = max(1, int(_num(p.get("qty"), 1)))
         desc = str(p.get("description") or "steel part")[:80]
-        ops = _ops_for(plan, desc)
-        folds = _folds_for(plan, desc, qty)
+        route = _route_for(plan, p.get("description"))
+        ops = [str(o.get("operation") or "").lower() for o in route]
+        folds = _folds_for(route, qty)
         work = ["laser_cutting"] + (["folding"] if folds or any("fold" in o for o in ops) else []) \
             + (["welding"] if any("weld" in o for o in ops) else []) + ["deburring"] \
             + (["powder_coating"] if p.get("powder_coat", True) else [])

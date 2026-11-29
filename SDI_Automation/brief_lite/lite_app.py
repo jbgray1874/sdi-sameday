@@ -7477,14 +7477,17 @@ def api_turntable(sid):
         abort(404)
     kind = (request.content_type or "").split(";")[0].strip().lower()
     ext = {"video/mp4": "mp4", "video/webm": "webm"}.get(kind)
-    data = request.get_data(cache=False)
-    if not ext or not data or len(data) > 40_000_000:
+    limit = 40_000_000
+    if not ext or (request.content_length is not None and request.content_length > limit):
+        return jsonify({"error": "not a turntable video"}), 400
+    data = request.stream.read(limit + 1)
+    if not data or len(data) > limit:
         return jsonify({"error": "not a turntable video"}), 400
     label = re.sub(r"[^A-Z]", "", (request.args.get("label") or "A").upper())[:2] or "A"
-    path = os.path.join(OUT, f"{sid}_turntable_{label}_{datetime.now():%H%M%S}.{ext}")
+    path = os.path.join(OUT, f"{sid}_turntable_{label}_{uuid.uuid4().hex}.{ext}")
     with open(path, "wb") as fh:
         fh.write(data)
-    log_msg(sid, "out", f"Turntable - Option {label} (8 seconds)", path)
+    log_msg(sid, "out", f"Turntable - Option {label} (6 seconds)", path)
     return jsonify({"url": _url(path), "name": os.path.basename(path)})
 
 

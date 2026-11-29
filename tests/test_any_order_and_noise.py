@@ -4979,6 +4979,17 @@ class EstimateLiteByTheEngineTests(unittest.TestCase):
         with patch.dict(os.environ, {"ESTIMATE_LITE_ENGINE_DIR": str(self.dir / "nowhere")}):
             self.assertIn("isn't at", ele.run(self.plan, "FSDU", [1])[1])
 
+    def test_only_the_rail_is_welded_and_folded(self):
+        import estimate_lite_engine as ele
+        plan = {"sheet_parts": [{"description": "shelf"}, {"description": "shelf front rail"}],
+                "operations": [{"part": "shelf front rail", "operation": op, "qty": 2}
+                               for op in ("welding", "folding")]}
+        shelf, rail = ele.answer_from_plan(plan)["parts"]
+        self.assertNotIn("welding", shelf["operations"])
+        self.assertNotIn("folding", shelf["operations"])
+        self.assertEqual((shelf["folds"], rail["folds"]), (0, 2))
+        self.assertIn("welding", rail["operations"])
+
     def test_the_bill_reads_as_the_engines_own(self):
         """Review finding 4: the engine takes only its own kind words and a LIST of its own operation names."""
         import estimate_lite_engine as ele
@@ -5101,6 +5112,26 @@ class CheckedIndexRefreshTests(unittest.TestCase):
             p = self.R.check_jobs(self.new, self.live)
         self.assertEqual(p, ["'forecourt bunker' no longer finds job 99999 in its top five"])
 
+    def test_one_workbook_keeps_its_key_after_the_service_changes_path(self):
+        import build_estimates as b
+        from contextlib import closing
+        from unittest.mock import patch
+        mapped, share = self.dir / "mapped", self.dir / "share"
+        relative = Path("2026") / "Retail" / "12345" / "fixture.xlsx"
+        source = share / relative
+        source.parent.mkdir(parents=True)
+        source.touch()
+        with patch.object(b, "ROOT", str(mapped)), patch.object(b, "real", return_value=str(share)), \
+                patch.object(b, "DB", str(self.dir / "knowledge.db")), patch.object(b, "rows_xlsx", return_value=([], None)) as read:
+            with closing(b.db()) as con:
+                con.execute("INSERT INTO estimates(path, mtime) VALUES (?,?)", (str(mapped / relative), 0))
+                con.commit()
+            b.main()
+            b.main()
+            read.assert_called_once_with(str(source))
+            with closing(b.db()) as con:
+                self.assertEqual(con.execute("SELECT path FROM estimates").fetchall(), [(str(mapped / relative),)])
+
     def test_estimates_built_beside_and_swapped_only_when_sound(self):
         import build_estimates
         from unittest.mock import patch
@@ -5156,9 +5187,11 @@ class TurntableVideoTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         url = r.get_json()["url"]
         self.assertIn("_turntable_B_", url)
+        again = c.post(f"/api/turntable/{s['id']}?label=B", data=b"second recording", content_type="video/mp4")
+        self.assertNotEqual(again.get_json()["url"], url)
         self.assertEqual(c.get(url).status_code, 200)
         msgs = c.get(f"/api/session/{s['id']}").get_json()["messages"]
-        self.assertTrue(any(m.get("text") == "Turntable - Option B (8 seconds)" and m.get("url") for m in msgs))
+        self.assertTrue(any(m.get("text") == "Turntable - Option B (6 seconds)" and m.get("url") for m in msgs))
 
     def test_only_a_video_is_taken(self):
         c = L.app.test_client()
@@ -5169,7 +5202,7 @@ class TurntableVideoTests(unittest.TestCase):
     def test_the_page_records_and_replays_it(self):
         self.assertIn("Record turntable (block model, 6 s)", PAGE)
         self.assertIn("canvas.captureStream(30)", PAGE)
-        self.assertIn("fetch(`/api/turntable/${sid}?label=", PAGE)
+        self.assertIn("fetch(`/api/turntable/${chat}?label=", PAGE)
         self.assertIn('if(m.url&&/\\.(mp4|webm)$/i.test(m.media||"")){videoCard(m.url,m.text);continue}', PAGE)
 
 
@@ -5245,7 +5278,17 @@ class TheRehearsalScriptsAreSafeTests(unittest.TestCase):
 
     def test_a_folder_reached_through_a_link_is_refused(self):
         (self.dir / "elsewhere").mkdir()
-        (self.dir / "link").symlink_to(self.dir / "elsewhere", target_is_directory=True)
+        link, target = self.dir / "link", self.dir / "elsewhere"
+        try:
+            link.symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            # A directory junction exercises the same Windows reparse-point check without elevated privileges.
+            subprocess.run([PWSH, "-NoProfile", "-Command",
+                            "New-Item -ItemType Junction -Path $env:SDI_TEST_LINK -Target $env:SDI_TEST_TARGET"],
+                           env={**os.environ, "SDI_TEST_LINK": str(link), "SDI_TEST_TARGET": str(target)},
+                           check=True, capture_output=True)
         code, out = self.check(self.dir / "link" / "SDI_Rehearsal")
         self.assertEqual(code, 1)
         self.assertIn("is a link to somewhere else", out)

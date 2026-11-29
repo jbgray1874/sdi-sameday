@@ -91,6 +91,14 @@ function Head([string]$Text) { Write-Host ""; Write-Host "== $Text" -ForegroundC
 function Yes([string]$Text) { Write-Host "  [ok]    $Text" -ForegroundColor Green }
 function Stop-Here([string]$Text) { Write-Host "  [STOP]  $Text" -ForegroundColor Red; Write-Host "          Nothing live was changed." -ForegroundColor Red; exit 1 }
 function Nssm([string[]]$Arguments) { & $Nssm @Arguments | Out-Null; if ($LASTEXITCODE -ne 0) { Stop-Here "nssm $($Arguments -join ' ') failed (exit $LASTEXITCODE)." } }
+function Stop-RehearsalService {
+    $service = Get-Service $Name -ErrorAction SilentlyContinue
+    if ($service -and $service.Status -ne 'Stopped') {
+        Nssm @("stop", $Name)
+        try { $service.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30)) }
+        catch { Stop-Here "Service $Name didn't stop within 30 seconds - its files were left alone." }
+    }
+}
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Stop-Here "Open PowerShell with 'Run as administrator' and run this again." }
@@ -102,7 +110,11 @@ $Target = Get-FullPath $Target
 
 if ($Remove) {
     Head "Removing the rehearsal copy at $Target"
-    if (Get-Service $Name -ErrorAction SilentlyContinue) { & $Nssm stop $Name | Out-Null; & $Nssm remove $Name confirm | Out-Null; Yes "Service $Name removed" }
+    if (Get-Service $Name -ErrorAction SilentlyContinue) {
+        Stop-RehearsalService
+        Nssm @("remove", $Name, "confirm")
+        Yes "Service $Name removed"
+    }
     Get-NetFirewallRule -DisplayName $Rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     Remove-Item -LiteralPath $Target -Recurse -Force
     Yes "$Target removed"
@@ -112,10 +124,7 @@ if ($Remove) {
 if (-not (Test-Path -LiteralPath "$Live\brief_lite\lite_app.py")) { Stop-Here "No live SDI Live at $Live." }
 if (-not (Test-Path -LiteralPath $Python)) { Stop-Here "No Python at $Python - the live install's packages are needed." }
 
-if (Get-Service $Name -ErrorAction SilentlyContinue) {
-    & $Nssm stop $Name | Out-Null                         # nothing of the rehearsal's is open while it is refreshed
-    Yes "Rehearsal service stopped for the copy"
-}
+Stop-RehearsalService
 
 Head "1. Copying SDI Live into $Target"
 New-Item -ItemType Directory -Force -Path $Target | Out-Null

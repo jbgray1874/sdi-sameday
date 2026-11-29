@@ -11,13 +11,14 @@ there. Everything lands in C:\\SDI_Automation\\brief_lite\\knowledge.db.
 Re-running only reads files that are new or changed since last time.
 """
 import os, re, sqlite3, sys, time, json
+from contextlib import closing
 from datetime import datetime, timedelta
 
 ROOT = r"K:\Estimating\Completed\Manual Estimates"
 
 
 def real(p):
-    """K:\... as this session can open it: the K: letter where it is mapped, else its share (29 Nov 2026: the nightly
+    r"""K:\... as this session can open it: the K: letter where it is mapped, else its share (29 Nov 2026: the nightly
     refresh runs as SYSTEM, where K: is not mapped)."""
     try:
         import lite_search
@@ -143,7 +144,11 @@ JOB = re.compile(r"^\D{0,4}(\d{4,6})(?!\d)")   # SDI job numbers lead the drawin
 
 
 def main(limit=None):
-    con = db()
+    with closing(db()) as con:
+        _scan(con, limit)
+
+
+def _scan(con, limit):
     known = {p: m for p, m in con.execute("SELECT path, mtime FROM estimates")}
     n = done = bad = 0
     t0 = time.time()
@@ -166,7 +171,11 @@ def main(limit=None):
                 except OSError:
                     continue
                 n += 1
-                if known.get(path) == mt:
+                # Keep the original K: key even when SYSTEM reads via the network share.
+                index_path = os.path.join(ROOT, os.path.relpath(path, root))
+                if path in known and index_path not in known:
+                    index_path = path
+                if known.get(index_path) == mt:
                     continue
                 rel = os.path.relpath(path, ydir).split(os.sep)
                 client = rel[0] if len(rel) > 1 else ""
@@ -180,7 +189,7 @@ def main(limit=None):
                     bad += 1
                 m = next((x for x in (JOB.search(s) for s in (str(rec.get("drawing_no") or ""), jobf, fn)) if x), None)
                 con.execute("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-                    path, mt, year, client, jobf, fn, m.group(1) if m else None,
+                    index_path, mt, year, client, jobf, fn, m.group(1) if m else None,
                     str(rec.get("customer") or "")[:80], str(rec.get("description") or "")[:200],
                     str(rec.get("drawing_no") or "")[:80], str(rec.get("rev") or "")[:10], rec.get("qty"),
                     rec.get("unit_cost"), rec.get("material_cost"), rec.get("labour_cost"), rec.get("sell_price"),
