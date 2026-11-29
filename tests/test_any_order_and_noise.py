@@ -4665,6 +4665,23 @@ class EachRoleIsAskedOnlyWhatItKnowsTests(unittest.TestCase):
             L._roles = keep
 
 
+class TheRehearsalSearchesItsOwnIndexesTests(unittest.TestCase):
+    """29 Nov 2026 review: lite_search pointed at C:\\SDI_Automation, so the rehearsal copy searched live's indexes."""
+
+    def test_indexes_follow_the_install_folder(self):
+        src = Path(__file__).resolve().parent.parent / "SDI_Automation" / "brief_lite" / "lite_search.py"
+        with tempfile.TemporaryDirectory() as d:
+            copy = Path(d) / "SDI_Rehearsal" / "brief_lite"
+            copy.mkdir(parents=True)
+            shutil.copy(src, copy / "lite_search.py")
+            out = subprocess.run([sys.executable, "-c", "import lite_search as s, json; print(json.dumps("
+                                  "[s.JOBS_DB, s.ESTIMATES_DB, s.BASE]))"], cwd=copy, capture_output=True, text=True)
+            jobs, est, base = json.loads(out.stdout.strip().splitlines()[-1])
+            self.assertEqual(Path(jobs), copy / "projects.db")
+            self.assertEqual(Path(est), copy / "knowledge.db")
+            self.assertEqual(Path(base), copy.parent)
+
+
 class TheArchitecturePageTests(unittest.TestCase):
     """29 Nov 2026: /architecture serves studio_data/architecture.html (kept off Git); without it, a plain 404."""
 

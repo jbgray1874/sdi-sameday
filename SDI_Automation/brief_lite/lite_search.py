@@ -15,18 +15,23 @@ Triple Mod in 2023 - here are its renders, 14 drawings, quoted at GBP1,023 a uni
 import datetime, json, os, re, sqlite3, threading, time
 import numpy as np
 
-BASE = r"C:\SDI_Automation"
-HERE = os.path.join(BASE, "brief_lite")
+# 29 Nov 2026 (review): the indexes are the ones beside THIS copy of SDI Live - the rehearsal copy (C:\SDI_Rehearsal)
+# searches its own projects.db and knowledge.db, never live's. The picture index and thumbnails are large and are not
+# copied to the rehearsal, so they are read (read-only) from the live install when this copy has none of its own.
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(HERE)
+LIVE_BASE = r"C:\SDI_Automation"
 JOBS_DB = os.path.join(HERE, "projects.db")              # every job on W:, its drawings and pictures (built from W:)
 ESTIMATES_DB = os.path.join(HERE, "knowledge.db")         # the estimates on K:
-PICTURES = os.path.join(BASE, "all_img_index.npz")       # CLIP vectors of W:'s pictures, for look-alike matching
+PICTURES = next((p for p in (os.path.join(BASE, "all_img_index.npz"), os.path.join(LIVE_BASE, "all_img_index.npz"))
+                 if os.path.exists(p)), os.path.join(BASE, "all_img_index.npz"))   # CLIP vectors of W:'s pictures
 WALK_SECONDS = float(os.environ.get("LITE_WALK_SECONDS", "8"))     # longest a look through one job's W: folder may take
 # 5 Nov 2026 (James: "use the index from the mounted K: - we can see it from the server anyway"): the 269,000 small
 # pictures of past work (14.7 GB) stay on K:, where Muhammad put them, and are read from there as needed - not copied
 # onto the server's own disk. The first of these that holds a given picture is used.
 THUMB_DIRS = [d for d in (os.environ.get("LITE_THUMBS_DIR", ""),
                           r"\\sdi-dc01\shareddata$\Shared\IT\AI & Automation\Design\SDI Same Day Intelligence\index-for-server\all_img_thumbs",
-                          os.path.join(BASE, "all_img_thumbs")) if d]
+                          os.path.join(BASE, "all_img_thumbs"), os.path.join(LIVE_BASE, "all_img_thumbs")) if d]
 _lock = threading.Lock()
 _state = {}
 _pic_lock = threading.Lock()
