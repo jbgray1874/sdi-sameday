@@ -5136,3 +5136,36 @@ class TurntableVideoTests(unittest.TestCase):
         self.assertIn("Record turntable (8 s)", PAGE)
         self.assertIn("cv.captureStream(30)", PAGE)
         self.assertIn('if(m.url&&/\\.(mp4|webm)$/i.test(m.media||"")){videoCard(m.url,m.text);continue}', PAGE)
+
+
+class MeasuringSeveralAMsAtOnceTests(unittest.TestCase):
+    """29 Nov 2026 (proposal 6): deploy/measure_concurrency.py plays several AMs at once and times every reply. Here
+    against SDI Live served in this test, with the AI model stood in for."""
+
+    def test_three_ams_at_once_are_all_answered_and_timed(self):
+        import importlib.util, io, contextlib, threading as th
+        from werkzeug.serving import make_server
+        spec = importlib.util.spec_from_file_location("mc", str(Path(__file__).resolve().parents[1] / "deploy" /
+                                                               "measure_concurrency.py"))
+        mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
+        srv = make_server("127.0.0.1", 0, L.app, threaded=True)
+        t = th.Thread(target=srv.serve_forever, daemon=True); t.start()
+        out = io.StringIO()
+        try:
+            from unittest.mock import patch
+            with patch.dict(os.environ, {"SDI_LIVE_CODE": "x"}), contextlib.redirect_stdout(out):
+                rc = mc.main(["--url", f"http://127.0.0.1:{srv.server_port}", "--ams", "3"])
+        finally:
+            srv.shutdown()
+        rep = json.loads(out.getvalue())
+        self.assertEqual(rc, 0, rep)
+        self.assertEqual(rep["typed_turns"]["n"], 3 * len(mc.SCRIPT))
+        self.assertEqual(rep["errors"], [])
+        self.assertGreaterEqual(rep["peak_turns_running"], 1)
+
+    def test_it_refuses_the_live_service(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mc", str(Path(__file__).resolve().parents[1] / "deploy" /
+                                                               "measure_concurrency.py"))
+        mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
+        self.assertEqual(mc.main(["--url", "http://10.0.0.5:5020"]), 2)
