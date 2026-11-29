@@ -7567,6 +7567,58 @@ def api_version():
     return jsonify({"version": RUNNING_VERSION, "can_read": can_read(), "past_work": past})
 
 
+RENDER_TIMES = []          # (when, seconds, ok) of the last renders, for /api/health
+
+
+def _timed_make_visual(fn):
+    def run(*a, **k):
+        t0 = time.time()
+        out = fn(*a, **k)
+        RENDER_TIMES.append((datetime.now().isoformat(timespec="seconds"), round(time.time() - t0, 1),
+                             bool(out and out[0])))
+        del RENDER_TIMES[:-20]
+        return out
+    run.__wrapped__ = fn
+    return run
+
+
+BOOTED = time.time()
+make_visual = _timed_make_visual(make_visual)   # 29 Nov 2026: how long each render takes, for /api/health
+
+
+@app.route("/api/health")
+def api_health():
+    """29 Nov 2026 (proposal 2): one page that says whether SDI Live is well - for the SameDay watch, the rehearsal
+    check and a person. ok is false when anything here would hurt an AM: little disk left, a stale past-jobs index, the
+    day's AI budget spent, or renders failing. No keys, no customer data."""
+    import shutil as _sh
+    import lite_search
+    problems = []
+    free_gb = round(_sh.disk_usage(BASE).free / 1e9, 1)
+    if free_gb < 5:
+        problems.append(f"only {free_gb} GB free on the server's disk")
+    ages = {}
+    for name, path in (("past_jobs", lite_search.JOBS_DB), ("estimates", lite_search.ESTIMATES_DB)):
+        ages[name] = round((time.time() - os.path.getmtime(path)) / 3600, 1) if os.path.exists(path) else None
+        if ages[name] is None:
+            problems.append(f"no {name.replace('_', ' ')} index")
+        elif ages[name] > 8 * 24:
+            problems.append(f"the {name.replace('_', ' ')} index is {ages[name] / 24:.0f} days old")
+    spent, cap = round(spent_today(), 2), daily_cap()
+    if cap and spent >= cap:
+        problems.append("today's AI budget is spent")
+    recent = RENDER_TIMES[-5:]
+    if len(recent) >= 3 and not any(ok for _, _, ok in recent):
+        problems.append("the last renders all failed")
+    running = sum(1 for j in list(JOBS.values()) if not j.get("done"))
+    return jsonify({"ok": not problems, "problems": problems, "version": RUNNING_VERSION,
+                    "up_minutes": round((time.time() - BOOTED) / 60), "disk_free_gb": free_gb, "index_age_hours": ages,
+                    "spent_today": spent, "cap": cap, "turns_running": running,
+                    "renders": [{"at": a, "seconds": sec, "ok": ok} for a, sec, ok in RENDER_TIMES[-10:]],
+                    "estimates": {"ai": True, "past_jobs": True, "estimate_lite_engine": engine_lite_on(),
+                                  "runner": estimate_lite_on()}})
+
+
 @app.route("/api/status")
 def api_status():
     import lite_search

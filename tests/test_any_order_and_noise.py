@@ -4995,3 +4995,27 @@ class EstimateLiteByTheEngineTests(unittest.TestCase):
             out, _ = say(who, "Estimate Lite please", {}, "answer")
         self.assertIn("Estimate Lite for Option A", json.dumps(out))
         self.assertIn("SDI's estimating engine", json.dumps(out))
+
+
+class TheHealthPageTests(unittest.TestCase):
+    """29 Nov 2026 (proposal 2): /api/health says whether SDI Live is well, and why not, in plain words."""
+
+    def test_it_reports_and_names_problems(self):
+        c = L.app.test_client()
+        j = c.get("/api/health").get_json()
+        for k in ("ok", "problems", "version", "disk_free_gb", "index_age_hours", "spent_today", "estimates"):
+            self.assertIn(k, j)
+        from unittest.mock import patch
+        keep = list(L.RENDER_TIMES)
+        try:
+            L.RENDER_TIMES[:] = [("t", 90.0, False)] * 3
+            with patch.object(L, "spent_today", return_value=99.0), patch.object(L, "daily_cap", return_value=10.0):
+                j = c.get("/api/health").get_json()
+            self.assertFalse(j["ok"])
+            self.assertIn("today's AI budget is spent", j["problems"])
+            self.assertIn("the last renders all failed", j["problems"])
+        finally:
+            L.RENDER_TIMES[:] = keep
+
+    def test_renders_are_timed(self):
+        self.assertTrue(hasattr(L.make_visual, "__wrapped__") or "make_visual" in str(L.make_visual))

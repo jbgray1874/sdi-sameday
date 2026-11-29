@@ -29,7 +29,16 @@ SDI Live runs on the server **10.0.0.5** as the `SDISameDay` service. A change r
 
 1. **The change is pushed to GitHub** on the working branch (`claude/inspiring-planck-8juriz`). Note the commit it
    ends on (for example `8c8859b`).
-2. **Deploy that exact commit** from the laptop, in PowerShell:
+2. **Try it on the rehearsal copy first** (from 29 Nov 2026; once the copy is installed with
+   `deploy\Install-SameDay-Rehearsal.ps1` on the server):
+
+   ```powershell
+   & "C:\path\to\sdi-sameday\deploy\Rehearse-SameDay.ps1" -Commit <commit>
+   ```
+
+   It updates only the rehearsal copy (port 5021), checks it runs that commit and reads its health page
+   (`/api/health`). Release only after it says **REHEARSAL OK**.
+3. **Deploy that exact commit** from the laptop, in PowerShell:
 
    ```powershell
    & "$env:TEMP\sdilive-21nov\Update-SameDay.ps1" -Branch claude/inspiring-planck-8juriz -Commit <commit>
