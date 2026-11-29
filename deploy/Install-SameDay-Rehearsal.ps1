@@ -11,7 +11,6 @@
         file client packs into the shared "Tested client packs" folder   (packs_folder = "")
         send WhatsApp messages                                            (no WhatsApp token)
         send work to the estimating runner, or run Estimate Lite          (both switched off)
-        spend more than -CapUsd a day on AI                               (default $3)
 
     Safety (29 Nov 2026 review): the folder is checked before anything is copied or removed - never the live folder,
     never one inside it or holding it, never a drive root, never through a link (junction or symlink), and an existing
@@ -33,7 +32,6 @@ param(
     [string]$Live = "C:\SDI_Automation",
     [string]$Target = "C:\SDI_Rehearsal",
     [int]$Port = 5021,
-    [double]$CapUsd = 3,
     [string]$Nssm = "C:\Tools\nssm.exe",
     [string[]]$AllowFrom = @("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"),
     [switch]$RefreshData,
@@ -177,13 +175,13 @@ foreach ($db in $dbs) {
 Head "3. What a rehearsal may do"
 $switch = Join-Path $Target "studio_data\ai_switch.json"
 $cfg = if (Test-Path -LiteralPath $switch) { Get-Content -LiteralPath $switch -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
-$cfg | Add-Member -NotePropertyName "brief_lite_daily_cap_usd" -NotePropertyValue $CapUsd -Force
+# The AI budget is left as live has it (brief_lite_daily_cap_usd in the copied ai_switch.json).
 $cfg | Add-Member -NotePropertyName "estimate_lite_on" -NotePropertyValue $false -Force          # never the runner
 $cfg | Add-Member -NotePropertyName "estimate_lite_engine_on" -NotePropertyValue $false -Force   # nor Estimate Lite
 $cfg | Add-Member -NotePropertyName "packs_folder" -NotePropertyValue "" -Force                 # never the shared packs folder
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $switch) | Out-Null
 [IO.File]::WriteAllText($switch, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
-Yes "AI budget `$$CapUsd a day; no pack filing, no runner, no Estimate Lite, no WhatsApp"
+Yes "No pack filing, no runner, no Estimate Lite, no WhatsApp (AI budget as live)"
 
 Head "4. Service $Name on port $Port"
 if (-not (Get-Service $Name -ErrorAction SilentlyContinue)) {
@@ -199,7 +197,7 @@ Nssm @("set", $Name, "AppStdout", "$Target\logs\$Name.log")
 Nssm @("set", $Name, "AppStderr", "$Target\logs\$Name.log")
 Nssm @("set", $Name, "AppEnvironmentExtra", "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8", "BRIEF_LITE_PORT=$Port",
        "SDI_LIVE_RUNNER_ALLOCATED=no", "WA_ACCESS_TOKEN=", "WA_PHONE_ID=")
-Nssm @("restart", $Name)
+Nssm @("start", $Name)                                    # stopped above, before the copy
 if (-not (Get-NetFirewallRule -DisplayName $Rule -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -DisplayName $Rule -Direction Inbound -Protocol TCP -LocalPort $Port -RemoteAddress $AllowFrom -Action Allow | Out-Null
 }

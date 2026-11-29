@@ -7,8 +7,8 @@ scaling design." This plays N made-up AMs briefing at the same moment against th
     python deploy\\measure_concurrency.py --ams 5 --render           ... and each asks for one render at the end
 
 It asks for the team access code (or reads SDI_LIVE_CODE) and never prints it. It refuses the live SDI Live (port
-5020) unless told --live. Each typed turn is one AI call (pennies); --render adds one render per AM (the rehearsal's
-own daily budget caps it). The briefs are made up - no client names.
+5020) unless told --live. Each typed turn is one AI call (pennies); --render adds one render per AM (counted against the
+same daily AI budget as live). The briefs are made up - no client names.
 
 What it reports: for each turn, how long the AM waited for the reply (median, 90th percentile, worst), any errors,
 how many turns were running at the peak, and the rehearsal's AI spend before and after.
