@@ -7467,6 +7467,25 @@ def logo():
     return send_file(os.path.join(BASE, "logo.png"), mimetype="image/png", max_age=86400)
 
 
+@app.route("/api/turntable/<sid>", methods=["POST"])
+def api_turntable(sid):
+    """29 Nov 2026: the turntable video the page recorded from the 3D model - kept with the chat, in out/."""
+    s = _session_by_id(sid)
+    if not s:
+        abort(404)
+    kind = (request.content_type or "").split(";")[0].strip().lower()
+    ext = {"video/mp4": "mp4", "video/webm": "webm"}.get(kind)
+    data = request.get_data(cache=False)
+    if not ext or not data or len(data) > 40_000_000:
+        return jsonify({"error": "not a turntable video"}), 400
+    label = re.sub(r"[^A-Z]", "", (request.args.get("label") or "A").upper())[:2] or "A"
+    path = os.path.join(OUT, f"{sid}_turntable_{label}_{datetime.now():%H%M%S}.{ext}")
+    with open(path, "wb") as fh:
+        fh.write(data)
+    log_msg(sid, "out", f"Turntable - Option {label} (8 seconds)", path)
+    return jsonify({"url": _url(path), "name": os.path.basename(path)})
+
+
 @app.route("/file")
 def file():
     p = os.path.abspath(request.args.get("p", ""))

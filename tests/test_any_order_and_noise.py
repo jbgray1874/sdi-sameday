@@ -5108,3 +5108,31 @@ class CheckedIndexRefreshTests(unittest.TestCase):
             if S._state.get("con"):
                 S._state["con"].close()
             S.JOBS_DB = keep[0]; S._state.clear(); S._state.update(keep[1])
+
+
+class TurntableVideoTests(unittest.TestCase):
+    """29 Nov 2026 (James: "should it be a little video also?"): the 3D model turned once in 8 seconds, recorded on the
+    phone or PC, saved with the chat, and shown again when the chat is reopened."""
+
+    def test_saved_with_the_chat_and_shown_again(self):
+        c = L.app.test_client()
+        _, s = say(new_chat(), "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
+        r = c.post(f"/api/turntable/{s['id']}?label=B", data=b"\x00\x00\x00\x18ftypmp42" + b"0" * 200,
+                   content_type="video/mp4")
+        self.assertEqual(r.status_code, 200)
+        url = r.get_json()["url"]
+        self.assertIn("_turntable_B_", url)
+        self.assertEqual(c.get(url).status_code, 200)
+        msgs = c.get(f"/api/session/{s['id']}").get_json()["messages"]
+        self.assertTrue(any(m.get("text") == "Turntable - Option B (8 seconds)" and m.get("url") for m in msgs))
+
+    def test_only_a_video_is_taken(self):
+        c = L.app.test_client()
+        _, s = say(new_chat(), "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
+        self.assertEqual(c.post(f"/api/turntable/{s['id']}", data=b"<script>", content_type="text/html").status_code, 400)
+        self.assertEqual(c.post("/api/turntable/nochat", data=b"x", content_type="video/mp4").status_code, 404)
+
+    def test_the_page_records_and_replays_it(self):
+        self.assertIn("Record turntable (8 s)", PAGE)
+        self.assertIn("cv.captureStream(30)", PAGE)
+        self.assertIn('if(m.url&&/\\.(mp4|webm)$/i.test(m.media||"")){videoCard(m.url,m.text);continue}', PAGE)

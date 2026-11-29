@@ -1342,9 +1342,30 @@ function bpCard(bp){if(!bp)return null;const gbp=v=>"£"+Math.round(+v).toLocale
   <div class="bpn">${gbp(bp.low)} - ${gbp(bp.high)} <span>a unit${bp.qty?" at "+esc(bp.qty)+" units":""}</span><i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
   <div class="bpw">Worked out from:<ul>${rows}</ul>${esc(bp.method||"")}${bp.director?`<br>The design director's reading for this design: ${esc(bp.director)}`:""}</div>
   <div class="bpf">A guide from SDI's past prices, not an estimate. For a line-by-line breakdown, ask for an AI estimate.</div></div>`)}
+// 29 Nov 2026 (James: "should it be a little video also?"): the same model, turned once round in 8 seconds and recorded on
+// this phone or PC as a video (MP4 where it can, else WebM) - free, and exact to the brief's size. Kept in the chat.
+const CAN_RECORD=!!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream);
 function m3dCard(m,cap,label){if(!m||!m.parts)return null;const id="m3d"+Math.random().toString(36).slice(2,8);
- const el=block(`<div class="card m3d"><div class="ch"><span class="ico">🧊</span>${md(cap||"3D model")}</div><canvas id="${id}" width="720" height="540" aria-label="3D model of the unit - drag to turn it"></canvas><div class="m3dh">Drag to turn it &middot; double-tap to reset</div></div>`);
- setTimeout(()=>m3dRun(document.getElementById(id),m),0);if(label)real3d(el,label);return el}
+ const el=block(`<div class="card m3d"><div class="ch"><span class="ico">🧊</span>${md(cap||"3D model")}</div><canvas id="${id}" width="720" height="540" aria-label="3D model of the unit - drag to turn it"></canvas><div class="m3dh">Drag to turn it &middot; double-tap to reset</div>${CAN_RECORD?`<div class="acts" style="margin-top:6px"><button class="btn" type="button" data-a="turn">🎬 Record turntable (8 s)</button></div>`:""}</div>`);
+ setTimeout(()=>m3dRun(document.getElementById(id),m),0);if(label)real3d(el,label);
+ const rb=el.querySelector('[data-a="turn"]');if(rb)rb.onclick=()=>recordTurntable(document.getElementById(id),label||"A",rb);return el}
+async function recordTurntable(cv,label,btn){const c=cv&&cv._m3d;if(!c||btn.disabled)return;
+ const types=["video/mp4;codecs=avc1","video/mp4","video/webm;codecs=vp9","video/webm"];
+ const type=types.find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||"";
+ btn.disabled=true;btn.textContent="Recording…";
+ let stream,rec;try{stream=cv.captureStream(30);rec=new MediaRecorder(stream,type?{mimeType:type,videoBitsPerSecond:4000000}:undefined)}
+ catch(e){btn.disabled=false;btn.textContent="🎬 Record turntable (8 s)";toast("This browser can't record the turntable - try Chrome or Edge.");return}
+ const chunks=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};const stopped=new Promise(r=>rec.onstop=r);rec.start(250);
+ const T=8000,t0=performance.now(),y0=-0.6;
+ await new Promise(res=>{const step=now=>{const k=Math.min(1,(now-t0)/T);c.set(y0+k*2*Math.PI);k<1?requestAnimationFrame(step):res()};requestAnimationFrame(step)});
+ rec.stop();await stopped;stream.getTracks().forEach(t=>t.stop());c.resume();
+ const mime=String(rec.mimeType||type||"video/webm").split(";")[0],blob=new Blob(chunks,{type:mime});
+ btn.textContent="Saving…";let j=null;
+ try{j=await fetch(`/api/turntable/${sid}?label=${encodeURIComponent(label)}`,{method:"POST",headers:{"Content-Type":mime},body:blob}).then(r=>r.ok?r.json():null)}catch(e){}
+ videoCard(j&&j.url?j.url:URL.createObjectURL(blob),`Turntable - Option ${label} (8 seconds)`);
+ if(!j)toast("The video is here, but it couldn't be saved to the chat - download it now.");
+ btn.disabled=false;btn.textContent="🎬 Record turntable (8 s)"}
+function videoCard(url,cap){return block(`<div class="card"><div class="ch"><span class="ico">🎬</span>${esc(cap||"Turntable")}</div><video src="${url}" controls playsinline loop muted style="width:100%;border-radius:10px;background:#F4F4F0"></video><div class="acts" style="margin-top:6px"><a class="btn" href="${url}" download>⬇ Download</a></div></div>`)}
 // 25 Nov 2026 (James: "use the 3D service for now"): the real, textured 3D model of the design, made from its render by
 // Meshy on the server, swapped in for the block model when it's ready - turned by mouse or finger with Google's
 // <model-viewer>. Nothing changes when the service is off or fails: the block model stays.
@@ -1399,6 +1420,7 @@ function m3dRun(cv,m){if(!cv||!m)return;const ctx=cv.getContext("2d"),faces=m3dF
  cv.addEventListener("pointerdown",e=>{auto=false;drag=[e.clientX,e.clientY,yaw,pitch];try{cv.setPointerCapture(e.pointerId)}catch(_){}});
  cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));draw()});
  cv.addEventListener("pointerup",()=>{drag=null});cv.addEventListener("dblclick",()=>{yaw=-0.6;pitch=0.3;auto=true});
+ cv._m3d={set(y){auto=false;yaw=y;pitch=0.3;draw()},resume(){auto=true}};   // the turntable recording turns it
  draw();tick()}
 function row(html,me){const d=document.createElement("div");d.className="row"+(me?" me":"");d.innerHTML=(me?"":avHtml())+`<div class="bub">${html}</div>`;log.appendChild(d);if(!me&&vnReply)vnAttach(d);scrollEnd();return d}
 function block(html){const d=document.createElement("div");d.className="block";d.innerHTML=html;log.appendChild(d);scrollEnd();return d}
@@ -2350,6 +2372,7 @@ async function showSession(id,r){leavePage();if(rt)rtStop();sid=id;rememberChat(
  if(r.session.project&&r.session.project!==project)setProject(r.session.project);loadFiles();loadProjects();
  log.innerHTML="";gallery=[];refBox=optBox=null;step=0;brandQuiet=true;try{showBrief(r.session.brief)}finally{brandQuiet=false}
  for(const m of r.messages){if(m.dir==="in"){if(m.text)row(esc(m.text),true);continue}
+  if(m.url&&/\.(mp4|webm)$/i.test(m.media||"")){videoCard(m.url,m.text);continue}
   if(m.url&&/\.(png|jpe?g|webp)$/i.test(m.media||"")){const isGA=/_GA_/.test(m.media),isOpt=/_render_/.test(m.media);
    render({type:"image",url:m.url,caption:m.text||"",role:isGA||isOpt?"option":"ref",kind:isGA?"technical":"render",label:(m.text||"").match(/Option ([AB])/)?.[1]||"",title:(m.text||"").replace(/^\d+\.\s*\d+\s*-\s*/,"").split(" - ")[0],facts:(m.text||"").split(" - ").slice(2)})}
   else if(m.text&&!m.media)render({type:"text",text:m.text,role:/^From our history/.test(m.text)?"history":""})}
