@@ -7399,6 +7399,19 @@ def pwa_file(name):
     return send_file(os.path.join(HERE, "pwa", name), mimetype=mt, max_age=3600)
 
 
+@app.route("/architecture")
+def architecture_page():
+    """29 Nov 2026 (James: the architecture "on the intranet site next to the estimating architecture as a separate
+    link"): the SDI Live architecture page, linked from the SDI Intelligence portal as /sameday/architecture. It names
+    clients, people and internal addresses, so it lives in studio_data on the server (outside Git, like the rates) and
+    is never in this public repository."""
+    p = os.path.join(BASE, "studio_data", "architecture.html")
+    if not os.path.isfile(p):
+        return Response("The SDI Live architecture page hasn't been copied to the server yet "
+                        "(studio_data\\architecture.html).", status=404, mimetype="text/plain")
+    return send_file(p, mimetype="text/html", max_age=300)
+
+
 @app.route("/sw.js")
 def service_worker():   # served from the root so it can look after the whole app
     p = _prefix()

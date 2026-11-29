@@ -4651,3 +4651,26 @@ class EachRoleIsAskedOnlyWhatItKnowsTests(unittest.TestCase):
             self.assertFalse(str(s["brief"].get("job_number") or "").startswith("TBC"))
         finally:
             L._roles = keep
+
+
+class TheArchitecturePageTests(unittest.TestCase):
+    """29 Nov 2026: /architecture serves studio_data/architecture.html (kept off Git); without it, a plain 404."""
+
+    def test_missing_then_served(self):
+        c = L.app.test_client()
+        p = Path(L.BASE) / "studio_data" / "architecture.html"
+        had = p.read_bytes() if p.exists() else None
+        try:
+            if p.exists():
+                p.unlink()
+            self.assertEqual(c.get("/architecture").status_code, 404)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("<h1>SDI Live Architecture</h1>", encoding="utf-8")
+            r = c.get("/architecture")
+            self.assertEqual(r.status_code, 200)
+            self.assertIn("SDI Live Architecture", r.get_data(as_text=True))
+        finally:
+            if had is None:
+                p.unlink(missing_ok=True)
+            else:
+                p.write_bytes(had)
