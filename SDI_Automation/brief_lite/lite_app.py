@@ -149,6 +149,7 @@ def db():
         state TEXT, brief TEXT, refs TEXT, visuals TEXT, client_images TEXT, outcome TEXT);
     CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session TEXT, at TEXT, dir TEXT, text TEXT, media TEXT);
     CREATE TABLE IF NOT EXISTS voice_render_control (session TEXT PRIMARY KEY, state TEXT NOT NULL, token TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS auto_estimates (session TEXT PRIMARY KEY, boot TEXT, rec TEXT);
     CREATE TABLE IF NOT EXISTS ai_calls (at TEXT, session TEXT, kind TEXT, cost REAL);
     CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT, created TEXT, phone TEXT);
     """)
@@ -1595,6 +1596,37 @@ def _est_render(s):
 # close past job, the AI estimate instead (about a minute). In the background, so the client pack isn't held up; the page
 # shows it when it's ready and, in a call, Sid says it. The other two can still be asked for any time.
 AUTO_EST = {}            # chat -> {"label", "status": running|done|error, "kind": quick|ai, "data", "line"}
+# 29 Nov 2026 (recovery testing): this process's own id. Anything recorded as "running" under another id was cut off
+# by a restart - said plainly, never left spinning, never counted as a start that already happened.
+BOOT = uuid.uuid4().hex[:12]
+
+
+def _keep_auto_est(sid, rec):
+    try:
+        con = db()
+        con.execute("INSERT OR REPLACE INTO auto_estimates VALUES (?,?,?)", (sid, BOOT, json.dumps(rec, default=str)))
+        con.commit(); con.close()
+    except Exception as e:                                   # noqa: BLE001
+        print("! auto estimate not kept:", str(e)[:120], flush=True)
+
+
+def auto_est_of(sid):
+    """The automatic estimate for this chat: from memory, else as kept - one cut off by a restart says so."""
+    if sid in AUTO_EST:
+        return AUTO_EST[sid]
+    try:
+        con = db()
+        r = con.execute("SELECT boot, rec FROM auto_estimates WHERE session=?", (sid,)).fetchone()
+        con.close()
+    except Exception:                                        # noqa: BLE001
+        r = None
+    if not r:
+        return {}
+    rec = json.loads(r["rec"] or "{}")
+    if rec.get("status") == "running" and r["boot"] != BOOT:
+        rec.update(status="error", line=f"The estimate for Option {rec.get('label') or 'A'} was cut off when SDI Live "
+                                        "restarted. Ask for it again.")
+    return rec
 
 
 def auto_estimate_start(s, label):
@@ -1602,11 +1634,12 @@ def auto_estimate_start(s, label):
     import ai_estimate
     import ballpark
     sid = s["id"]
-    had = AUTO_EST.get(sid) or {}
+    had = auto_est_of(sid)
     if had.get("label") == label and had.get("status") in ("running", "done"):
         return had
     rec = {"label": label, "status": "running"}
     AUTO_EST[sid] = rec
+    _keep_auto_est(sid, rec)
     snap = dict(s)
     snap["brief"] = dict(s["brief"], _est_for=label)
     snap["visuals"] = list(s.get("visuals") or [])
@@ -1642,6 +1675,7 @@ def auto_estimate_start(s, label):
                 rec.update(line=f"No automatic estimate for Option {label}: {why}.", status="error")
         except Exception as ex:                              # noqa: BLE001
             rec.update(line=f"No automatic estimate for Option {label} ({type(ex).__name__}).", status="error")
+        _keep_auto_est(sid, rec)
         if rec.get("line"):
             log_msg(sid, "out", rec["line"])
         print(f"estimate {sid} option {label}: {rec.get('status')} {rec.get('kind') or ''} - "   # 23 Nov 2026: in the log
@@ -5489,9 +5523,12 @@ def start_voice_turn(s, kind, text, turn, lock):
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT state, token FROM voice_render_control WHERE session=?", (sid,)).fetchone()
             if row:
-                if row["state"] == "ready":
-                    token = row["token"]
-                    con.execute("UPDATE voice_render_control SET state='used' WHERE session=?", (sid,))
+                lost = row["state"] == "used" and kind == "make_concepts" and not str(row["token"]).startswith(BOOT + ":")
+                if row["state"] == "ready" or lost:
+                    # 29 Nov 2026: the start is stamped with this process; one stamped by an earlier process was cut off by
+                    # a restart before it could draw, so the go-ahead still stands - once
+                    token = BOOT + ":" + str(row["token"]).split(":")[-1]
+                    con.execute("UPDATE voice_render_control SET state='used', token=? WHERE session=?", (token, sid))
                 elif row["state"] == "held" or kind == "make_concepts":
                     # "used" stops a repeat of the same go-ahead; a later "another option" is a new request (29 Nov 2026)
                     return None, voice_render_note(row["state"])
@@ -5529,7 +5566,9 @@ def api_rt_tool():
     render_tool = js.get("name") in ("make_concepts", "more_options")
     if render_tool or js.get("name") in ("change_option", "show_views"):
         render_state, _ = voice_render_state(s["id"])
-        if render_state == "held" or (js.get("name") == "make_concepts" and render_state == "used"):
+        render_token = voice_render_state(s["id"])[1]
+        lost_start = render_state == "used" and not str(render_token).startswith(BOOT + ":")
+        if render_state == "held" or (js.get("name") == "make_concepts" and render_state == "used" and not lost_start):
             return jsonify({"slow": False, "output": _said(json.dumps({"note": voice_render_note(render_state)}))})
         if render_state == "ready" and render_tool:
             s["brief"].pop("_render_held", None)
@@ -6706,7 +6745,7 @@ def api_sdi_workbook(sid):
     import glob
     if not re.fullmatch(r"[A-Za-z0-9_-]{4,64}", sid or ""):
         abort(404)
-    auto = AUTO_EST.get(sid) or {}
+    auto = auto_est_of(sid)
     path = (auto.get("data") or {}).get("workbook") if auto.get("kind") == "ai" else None
     if not path or not os.path.exists(path):        # the newest one made for this chat (after a restart too)
         found = sorted(glob.glob(os.path.join(OUT, f"{sid}_SDI_estimate_*.xlsx")), key=os.path.getmtime)
@@ -6720,7 +6759,7 @@ def api_sdi_workbook(sid):
 @app.route("/api/auto-estimate/<sid>")
 def api_auto_estimate(sid):
     """The automatic estimate for the chosen design: running, done (with its card) or why not."""
-    return jsonify(AUTO_EST.get(sid) or {})
+    return jsonify(auto_est_of(sid))
 
 
 @app.route("/api/estimate-lite/<sid>")

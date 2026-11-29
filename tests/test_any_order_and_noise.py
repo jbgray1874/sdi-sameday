@@ -4839,3 +4839,79 @@ class OneLostLineNeverStopsTheRestTests(unittest.TestCase):
         r = subprocess.run([NODE, "-e", src], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), ["one", "three", "four"])
+
+
+class RecoveryAfterARestartTests(VoiceRenderHoldTests):
+    """29 Nov 2026 (recovery testing, proposal 1): restart SDI Live in the middle of an estimate and of a voice render.
+    The brief survives, the AM is told the truth, and coming back never starts a second paid job - nor refuses the one
+    that was cut off."""
+
+    def _restart(self):
+        L.BOOT = __import__("uuid").uuid4().hex[:12]       # a new process...
+        L.AUTO_EST.clear(); L.JOBS.clear(); L.RT_BUSY.clear(); L.STOP_RENDERS.clear()   # ...with nothing in memory
+
+    def test_an_estimate_cut_off_by_a_restart_says_so(self):
+        L._keep_auto_est(self.sid, {"label": "A", "status": "running"})
+        L.AUTO_EST[self.sid] = {"label": "A", "status": "running"}
+        self.assertEqual(self.client.get(f"/api/auto-estimate/{self.sid}").get_json()["status"], "running")
+        self._restart()
+        j = self.client.get(f"/api/auto-estimate/{self.sid}").get_json()
+        self.assertEqual(j["status"], "error")
+        self.assertIn("cut off when SDI Live restarted", j["line"])
+
+    def test_a_finished_estimate_is_still_there_after_a_restart(self):
+        L._keep_auto_est(self.sid, {"label": "A", "status": "done", "kind": "quick", "line": "about £400 a unit"})
+        self._restart()
+        j = self.client.get(f"/api/auto-estimate/{self.sid}").get_json()
+        self.assertEqual((j["status"], j["line"]), ("done", "about £400 a unit"))
+
+    def test_a_render_cut_off_by_a_restart_is_made_once_on_coming_back(self):
+        self.line("Hold off.")
+        self.line("Go ahead.")
+        self.assertEqual(len(self.starts), 1)
+        self._restart()                                    # the render never reached the screen
+        self.assertTrue(self.tool().get("started"))          # the go-ahead still stands...
+        self.assertEqual(len(self.starts), 2)
+        self.assertIn("already been used", self.tool()["note"])        # ...once
+        self.assertEqual(len(self.starts), 2)
+        self.assertEqual(L._session_by_id(self.sid)["brief"].get("client"), "Tesco")   # the brief survived
+
+
+class ReplayRealConversationsTests(NothingIsDrawnUntilTheAMAsksTests):
+    """29 Nov 2026 (proposal 1): real conversations from the chat logs, replayed against every change. Each step is
+    (what the AM typed, what the model read from it, the model's intent); the checks are what must be true at the end -
+    above all, how many renders actually started."""
+
+    REPLAYS = {
+        "daniella_tesco_bunker_25_nov": dict(
+            steps=[("Both", {}, "answer"), ("Tesco.", {"client": "Tesco"}, "answer"),
+                   ("It's a coal bunker for Tesco petrol forecourts.", {"unit_type": "coal bunker"}, "answer"),
+                   ("Use the roller shutter bunker rev A for the size", {}, "answer"),
+                   ("Yes, please.", {}, "want_visuals")],
+            starts=0, brief={"client": "Tesco"}),
+        "hold_off_then_a_detail_29_nov": dict(
+            steps=[("M&S want an FSDU", {"client": "M&S", "unit_type": "FSDU"}, "answer"),
+                   ("6ft high, 3ft wide, 18 inches deep", {"size": "6ft x 3ft x 18in"}, "answer"),
+                   ("make the visual", {}, "want_visuals"), ("hold off on the render for now", {}, "want_visuals"),
+                   ("warm white lighting", {"lighting": "warm white"}, "answer")],
+            starts=0, brief={"size": "1829 x 914 x 457 mm", "lighting": "warm white"}),
+        "matt_not_yet_then_new_design_25_nov": dict(
+            steps=[("Boots want a wall bay", {"client": "Boots", "unit_type": "wall bay"}, "answer"),
+                   ("not yet", {}, "answer"), ("New design", {"repeat_of": "New design"}, "answer")],
+            starts=0, brief={"client": "Boots"}),
+        "am_is_never_asked_the_job_number": dict(
+            steps=[("Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"}, "answer")],
+            starts=0, brief={"job_number": "TBC (internal: added by Customer Service or Design)"}),
+    }
+
+    def test_every_replay(self):
+        for name, r in self.REPLAYS.items():
+            with self.subTest(replay=name):
+                self.drawn.clear()
+                who = new_chat()
+                s = None
+                for text, upd, intent in r["steps"]:
+                    _, s = say(who, text, upd, intent)
+                self.assertEqual(len(self.drawn), r["starts"], name)
+                for k, v in r["brief"].items():
+                    self.assertEqual(s["brief"].get(k), v, f"{name}: {k}")
