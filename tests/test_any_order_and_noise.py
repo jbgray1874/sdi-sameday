@@ -4915,3 +4915,83 @@ class ReplayRealConversationsTests(NothingIsDrawnUntilTheAMAsksTests):
                 self.assertEqual(len(self.drawn), r["starts"], name)
                 for k, v in r["brief"].items():
                     self.assertEqual(s["brief"].get(k), v, f"{name}: {k}")
+
+
+class EstimateLiteByTheEngineTests(unittest.TestCase):
+    """29 Nov 2026 (James: "the full estimate run takes too long, so we need to build an estimate lite"): the AI's bill
+    of materials priced by SDI's own estimating engine, in-process on the server - no runner, no Excel. A stand-in
+    engine with made-up prices here; the real one needs SDI's price database and is checked on the server."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="engine-"))
+        src = self.dir / "src"
+        src.mkdir()
+        (src / "config.py").write_text("FALLBACK_PRICING_POLICY = {'enable_web_ai_fallback': True}\n")
+        (src / "concept_scan.py").write_text(
+            "def parts_from_concept(answer, stem, brief=''):\n"
+            "    return [{'name': p['name'], 'q': p['quantity'], 'kind': p['kind']} for p in answer['parts']]\n")
+        (src / "estimator.py").write_text(
+            "import os\n"
+            "PRICE = float(os.environ.get('FAKE_PRICE', '10'))\n"
+            "def estimate_document(parts, summary):\n"
+            "    q = summary['quantity']\n"
+            "    return {'estimate_status': 'provisional', 'part_estimates': [\n"
+            "        {'part_description': p['name'], 'unit_total_cost_gbp': PRICE * p['q'] * (1 + 5 / q),\n"
+            "         'extended_total_cost_gbp': PRICE * p['q'] * (1 + 5 / q),\n"
+            "         'cost_breakdown': {'system_cost': {'source': {'source_class': 'unpriced' if PRICE == 0 else 'catalogue'}},\n"
+            "                            'material': {'unit_material_cost_gbp': PRICE or None}, 'labour': {'unit_time_min': 3}}}\n"
+            "        for p in parts]}\n")
+        (src / "costed_facts.py").write_text(
+            "def job_totals(doc):\n"
+            "    return {'engine_part_sum_gbp': sum(p['extended_total_cost_gbp'] for p in doc['part_estimates'])}\n")
+        self.env = {"ESTIMATE_LITE_ENGINE_DIR": str(self.dir), "ESTIMATE_LITE_PYTHON": sys.executable}
+        self.plan = {"sheet_parts": [{"description": "side panel", "qty": 2, "length_mm": 1600, "width_mm": 400,
+                                      "gauge_mm": 1.2, "holes": 6}],
+                     "bought_in": [{"description": "feet", "qty": 4}],
+                     "operations": [{"operation": "Folding", "part": "side panel", "qty": 8}]}
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_the_engine_prices_each_quantity(self):
+        import estimate_lite_engine as ele
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.env):
+            res, why = ele.run(self.plan, "FSDU", [1, 10])
+        self.assertEqual(why, "")
+        self.assertEqual([r["qty"] for r in res["quantities"]], [1, 10])
+        self.assertGreater(res["quantities"][0]["unit_gbp"], res["quantities"][1]["unit_gbp"])   # set-up spread
+        self.assertIn("provisional", ele.say(res, "A"))
+
+    def test_a_missing_price_gives_no_figure(self):
+        import estimate_lite_engine as ele
+        from unittest.mock import patch
+        with patch.dict(os.environ, {**self.env, "FAKE_PRICE": "0"}):
+            res, why = ele.run(self.plan, "FSDU", [10])
+        self.assertIsNone(res)
+        self.assertIn("no price for side panel", why)
+
+    def test_no_engine_folder_is_said_plainly(self):
+        import estimate_lite_engine as ele
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"ESTIMATE_LITE_ENGINE_DIR": str(self.dir / "nowhere")}):
+            self.assertIn("isn't at", ele.run(self.plan, "FSDU", [1])[1])
+
+    def test_the_bill_reads_as_the_engines_own(self):
+        import estimate_lite_engine as ele
+        a = ele.answer_from_plan(self.plan, "FSDU")
+        side = a["parts"][0]
+        self.assertEqual((side["kind"], side["quantity"], side["assumed_blank_mm"]["thickness"]), ("sheet_metal", 2, 1.2))
+        self.assertTrue(side["operations"]["folding"])
+        self.assertEqual(len(side["cutouts"]), 6)
+        self.assertEqual(a["parts"][1]["kind"], "bought_in")
+
+    def test_asked_for_in_chat_it_answers_with_the_engines_figure(self):
+        from unittest.mock import patch
+        who = new_chat()
+        _, s = say(who, "Tesco want a gondola end", {"client": "Tesco", "unit_type": "gondola end"})
+        with patch.dict(os.environ, self.env), patch.object(L, "engine_lite_on", return_value=True), \
+                patch.object(L, "ai_estimate_for", return_value=({"plan": self.plan}, "")):
+            out, _ = say(who, "Estimate Lite please", {}, "answer")
+        self.assertIn("Estimate Lite for Option A", json.dumps(out))
+        self.assertIn("SDI's estimating engine", json.dumps(out))

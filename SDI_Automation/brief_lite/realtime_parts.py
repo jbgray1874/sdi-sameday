@@ -368,7 +368,7 @@ def instructions(s, mid_call=False):
         + "\n" + convo.briefing_instructions()
         + ("\n" + voice_render_note("held") if voice_render_state(s["id"])[0] == "held" else "")
         + ("\nNo estimating runner is allocated. Offer AI estimate or adjusted past jobs when pricing is requested."
-           if not estimate_lite_on() else "")
+           if not estimate_lite_available() else "")
         + "\n# This call\n"
         # 21 Nov 2026 (James's call): a radio commentary near the mic reached the voice as the AM, and "Hi Beth" was
         # answered with a crisis helpline
@@ -520,7 +520,7 @@ def session_config(s, far=True, model=None, live=True):
                                 "noise_reduction": {"type": "far_field" if far else "near_field"}},
                       "output": {"voice": characters.of(s)["rt_voice"] if characters.key((s.get("brief") or {}).get("_character")) != "sid"
                                  else RT_VOICE, "speed": 1.08}},
-            "tools": [tool for tool in TOOLS if tool["name"] != "estimate_lite" or estimate_lite_on()],
+            "tools": [tool for tool in TOOLS if tool["name"] != "estimate_lite" or estimate_lite_available()],
             "tool_choice": "auto"}
 
 

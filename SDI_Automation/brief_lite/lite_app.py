@@ -1915,7 +1915,56 @@ def estimate_lite_on():
         return False
 
 
+def engine_lite_on():
+    """29 Nov 2026 (James: "the full estimate run takes too long, so we need to build an estimate lite"): Estimate Lite
+    by SDI's own estimating engine, without the runner (estimate_lite_engine.py). Off until it has been checked against
+    a known job: "estimate_lite_engine_on": true in studio_data/ai_switch.json."""
+    try:
+        return json.load(open(os.path.join(BASE, "studio_data", "ai_switch.json"))).get("estimate_lite_engine_on") is True
+    except Exception:                                        # noqa: BLE001
+        return False
+
+
+def estimate_lite_available():
+    return engine_lite_on() or estimate_lite_on()
+
+
+def engine_lite_for(s):
+    """Estimate Lite by the engine for the design on screen -> (result, label, '') or (None, label, why). The bill of
+    materials is the AI estimate's (made once, kept with the automatic estimate); the engine prices it."""
+    import estimate_lite_engine as ele
+    base = _est_render(s) or {}
+    label = s["brief"].get("_est_for") or base.get("label") or "A"
+    auto = auto_est_of(s["id"])
+    e = (auto.get("data") or {}) if auto.get("label") == label and auto.get("kind") == "ai" else {}
+    if not e.get("plan"):
+        e, why = ai_estimate_for(s)
+        if not e or not e.get("plan"):
+            return None, label, why or "the AI couldn't write a bill of materials for it"
+    import ballpark
+    qty = ballpark._qty(s["brief"].get("volume_qty"))
+    qs = sorted({1, 10} | ({int(qty)} if qty else set()))
+    brief_text = "; ".join(f"{k}: {s['brief'].get(k)}" for k in ("client", "unit_type", "size", "materials",
+                                                                  "colours_graphics", "lighting") if s["brief"].get(k))
+    t0 = time.time()
+    res, why = ele.run(e["plan"], brief_text, qs, stem=f"SDILive-{s['id']}-{label}")
+    print(f"estimate lite (engine) {s['id']} option {label}: {'done' if res else 'no figure'} in "
+          f"{time.time() - t0:.0f}s {why[:160] if why else ''}", flush=True)
+    return res, label, why
+
+
 def estimate_lite_turn(s, ch):
+    if engine_lite_on() and not estimate_lite_on():
+        res, label, why = engine_lite_for(s)
+        if not res:
+            ch.text(f"Estimate Lite has no figure for Option {label}: {why}. The AI estimate and adjusted past jobs "
+                    "are still there - say which you'd like.")
+            return ch, s
+        import estimate_lite_engine as ele
+        line = ele.say(res, label)
+        log_msg(s["id"], "out", line)
+        ch.text(line)
+        return ch, s
     if not estimate_lite_on():
         ch.text("No estimating runner is allocated to SDI Live. Choose 'AI estimate' for an LLM breakdown "
                 "or 'Quick estimate' for an adjusted comparison with past jobs.")
@@ -5626,6 +5675,16 @@ def api_rt_tool():
         return jsonify({"slow": False, "ai_estimate": e, "output": _said(json.dumps({"say": ae_.say(e), "note": (
             "Say it in your own words: internal only, never for the client; the cost to make each and the one-off setup; "
             "the biggest cost; how sure it is. The card with every line is on screen.")}))})
+    if js.get("name") == "estimate_lite" and engine_lite_on() and not estimate_lite_on():
+        res, label, why = engine_lite_for(s)
+        if not res:
+            return jsonify({"slow": False, "output": _said(json.dumps({"error": f"Estimate Lite has no figure: {why}. "
+                            "Say so in one line and offer the AI estimate or adjusted past jobs."}))})
+        import estimate_lite_engine as ele
+        log_msg(s["id"], "out", ele.say(res, label))
+        return jsonify({"slow": False, "output": _said(json.dumps({"say": ele.say(res, label), "note": (
+            "Say it in your own words: internal only, never for the client; SDI's estimating engine priced it; "
+            "provisional.")}))})
     if js.get("name") == "estimate_lite" and not estimate_lite_on():
         return jsonify({"slow": False, "output": json.dumps({"error": "No estimating runner is allocated to SDI Live. "
                         "Offer an AI estimate or an adjusted comparison with past jobs. Wait for their choice."})})
@@ -6816,7 +6875,7 @@ def api_avatar(key):
 @app.route("/api/characters")
 def api_characters():
     import characters
-    return jsonify({"characters": characters.public(), "default": characters.DEFAULT, "estimate_lite": estimate_lite_on()})
+    return jsonify({"characters": characters.public(), "default": characters.DEFAULT, "estimate_lite": estimate_lite_available()})
 
 
 @app.route("/api/me")
