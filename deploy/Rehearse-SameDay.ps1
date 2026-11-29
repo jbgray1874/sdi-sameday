@@ -78,5 +78,19 @@ while ((Get-Date) -lt $deadline) {
 }
 if ($now -ne $want) { Stop-Here "The rehearsal copy is not answering with $short (it says '$now'). See \\$Server\c$\SDI_Rehearsal\logs\$Name.log" }
 Yes "Running $short"
-try { $h = Invoke-RestMethod -Uri "http://${Server}:$Port/api/health" -TimeoutSec 20 } catch { Stop-Here "The health page did not answer." }
+# The health page needs the team access code from another computer (29 Nov 2026): asked for here, never shown or kept.
+$plain = $env:SDI_LIVE_CODE
+if (-not $plain) {
+    $sec = Read-Host "Team access code, to read the health page (not shown)" -AsSecureString
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+}
+$web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+$web.Cookies.Add((New-Object System.Net.Cookie("lite_access", $plain, "/", $Server)))
+try { $h = Invoke-RestMethod -Uri "http://${Server}:$Port/api/health" -TimeoutSec 20 -WebSession $web }
+catch {
+    $status = try { [int]$_.Exception.Response.StatusCode } catch { 0 }
+    if ($status -eq 401) { Stop-Here "The health page refused the access code - check it and run this again." }
+    Stop-Here "The health page did not answer."
+}
+finally { $plain = $null; $sec = $null }
 Show-Verdict $h $short
