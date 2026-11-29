@@ -57,50 +57,93 @@ def _ops_for(plan, description):
     for o in plan.get("operations") or []:
         part = str(o.get("part") or "").lower()
         name = str(o.get("operation") or "").lower()
-        if part and (part in d or d in part or any(w in d for w in part.split() if len(w) > 3)):
+        if part and (part in d or d in part):     # the whole name - "shelf front rail" is not the shelf
             out.add(name)
     return out
 
 
-def answer_from_plan(plan, brief_text=""):
-    """SDI Live's bill of materials and route (ai_estimate.SHEET_PROMPT's JSON) in the shape the engine's concept read
-    returns, so concept_scan.parts_from_concept takes it exactly as it takes its own read."""
+# The engine's concept-read contract (ClaudeVision src/concept_scan.py, checked 29 Nov 2026 against main-2026):
+# kind is one of CONCEPT_KINDS; operations is a LIST of names from SIGHTABLE_OPERATIONS - "any other word is
+# discarded"; stock.form says sheet, wire, board...; folds and cut-outs have their own fields. Review finding 4: the
+# first adapter sent its own kind words and yes/no flags, which the real engine read as unknown parts with no work.
+CONCEPT_KINDS = ("fabricated", "bought_in", "graphic")
+ENGINE_OPERATIONS = ("saw", "cnc_routing", "edge_banding", "laminating", "glue", "wet_spray", "bench_work",
+                     "hole_machining", "assembly", "laser_cutting", "folding", "welding", "powder_coating",
+                     "deburring", "plating", "polishing", "rolling")
+_BOARD = ("mdf", "mfmdf", "ply", "plywood", "chipboard", "timber", "wood", "oak", "foamex", "pvc", "dibond", "card")
+_GRAPHIC = ("graphic", "print", "vinyl", "decal", "sticker", "header card", "poster")
+
+
+def _folds_for(plan, description, qty):
+    """How many press-brake folds ONE of this part has: the AI's Folding line is 'parts x bends' per unit."""
+    d = (description or "").lower()
+    for o in plan.get("operations") or []:
+        name, part = str(o.get("operation") or "").lower(), str(o.get("part") or "").lower()
+        if ("fold" in name or "brake" in name) and part and (part in d or d in part):
+            return max(0, int(round(_num(o.get("qty")) / max(1, qty))))
+    return 0
+
+
+def answer_from_plan(plan, brief_text="", size_mm=None):
+    """SDI Live's bill of materials and route (ai_estimate.SHEET_PROMPT's JSON) as the engine's concept read returns
+    it, so concept_scan.parts_from_concept takes it exactly as it takes its own read."""
     parts = []
     for p in plan.get("sheet_parts") or []:
-        ops = _ops_for(plan, p.get("description"))
+        qty = max(1, int(_num(p.get("qty"), 1)))
+        desc = str(p.get("description") or "steel part")[:80]
+        ops = _ops_for(plan, desc)
+        folds = _folds_for(plan, desc, qty)
+        work = ["laser_cutting"] + (["folding"] if folds or any("fold" in o for o in ops) else []) \
+            + (["welding"] if any("weld" in o for o in ops) else []) + ["deburring"] \
+            + (["powder_coating"] if p.get("powder_coat", True) else [])
+        holes = int(_num(p.get("holes")))
         parts.append({
-            "name": str(p.get("description") or "steel part")[:80], "kind": "sheet_metal",
-            "material_guess": "mild steel", "quantity": max(1, int(_num(p.get("qty"), 1))),
-            "assumed_blank_mm": {"length": _num(p.get("length_mm")), "width": _num(p.get("width_mm")),
+            "name": desc.upper(), "kind": "fabricated", "sighted_material": "sheet steel",
+            "material_guess": "MILD STEEL", "quantity": qty, "quantity_basis": "SDI Live AI estimate",
+            "assumed_blank_mm": {"length": int(_num(p.get("length_mm"))), "width": int(_num(p.get("width_mm"))),
                                  "thickness": _num(p.get("gauge_mm"), 1.0)},
-            # the engine's read lists each cut-out by size; the AI gives a count - taken as 8 mm holes
-            "cutouts": [{"shape": "hole", "length_mm": 8, "width_mm": 8} for _ in range(min(int(_num(p.get("holes"))), 200))],
-            "operations": {"laser_cutting": True, "folding": any("fold" in o or "brake" in o for o in ops),
-                           "welding": any("weld" in o for o in ops),
-                           "powder_coating": bool(p.get("powder_coat", True))}})
+            "stock": {"form": "sheet", "section_mm": [], "wall_mm": 0, "length_mm": 0, "aperture_mm": [], "wire_mm": 0},
+            "operations": work, "folds": folds, "flange_mm": 0, "blank_basis": "developed",
+            "cutouts": ([{"what": "hole", "count": holes, "length_mm": 8, "width_mm": 8}] if holes else []),
+            "why_size": "from SDI Live's AI bill of materials"})
     for p in plan.get("wire_parts") or []:
+        gauge, length = _num(p.get("gauge_mm"), 4.0), int(_num(p.get("length_mm")))
         parts.append({
-            "name": str(p.get("description") or "wire part")[:80], "kind": "wire", "material_guess": "mild steel wire",
-            "quantity": max(1, int(_num(p.get("qty"), 1))),
-            "assumed_blank_mm": {"length": _num(p.get("length_mm")), "width": _num(p.get("gauge_mm"), 4.0),
-                                 "thickness": _num(p.get("gauge_mm"), 4.0)},
-            "operations": {"bending": True, "welding": True, "powder_coating": True}})
+            "name": str(p.get("description") or "wire part")[:80].upper(), "kind": "fabricated",
+            "sighted_material": "steel wire", "material_guess": "MILD STEEL WIRE",
+            "quantity": max(1, int(_num(p.get("qty"), 1))), "quantity_basis": "SDI Live AI estimate",
+            "assumed_blank_mm": {"length": length, "width": 0, "thickness": 0},
+            "stock": {"form": "wire", "section_mm": [], "wall_mm": 0, "length_mm": length, "aperture_mm": [],
+                      "wire_mm": gauge},
+            "operations": ["welding", "powder_coating"], "folds": 0, "flange_mm": 0, "blank_basis": "finished",
+            "cutouts": [], "why_size": "from SDI Live's AI bill of materials"})
     for p in plan.get("other_sheet") or []:
+        mat = str(p.get("material") or "")
+        board = any(w in mat.lower() for w in _BOARD)
         parts.append({
-            "name": str(p.get("description") or "sheet part")[:80], "kind": "sheet",
-            "material_guess": str(p.get("material") or "")[:60], "quantity": max(1, int(_num(p.get("qty"), 1))),
-            "assumed_blank_mm": {"length": _num(p.get("length_mm")), "width": _num(p.get("width_mm")),
+            "name": str(p.get("description") or "sheet part")[:80].upper(), "kind": "fabricated",
+            "sighted_material": mat[:60], "material_guess": mat[:60].upper(),
+            "quantity": max(1, int(_num(p.get("qty"), 1))), "quantity_basis": "SDI Live AI estimate",
+            "assumed_blank_mm": {"length": int(_num(p.get("length_mm"))), "width": int(_num(p.get("width_mm"))),
                                  "thickness": _num(p.get("thickness_mm"), 3.0)},
-            "operations": {"cnc_routing": True}})
+            "stock": {"form": "board" if board else "sheet", "section_mm": [], "wall_mm": 0, "length_mm": 0,
+                      "aperture_mm": [], "wire_mm": 0},
+            "operations": ["saw", "cnc_routing"] if board else ["cnc_routing"], "folds": 0, "flange_mm": 0,
+            "blank_basis": "finished", "cutouts": [], "why_size": "from SDI Live's AI bill of materials"})
     for p in plan.get("bought_in") or []:
-        parts.append({"name": str(p.get("description") or "bought-in item")[:80], "kind": "bought_in",
-                      "material_guess": str(p.get("description") or "")[:60],
-                      "quantity": max(1, int(_num(p.get("qty"), 1))), "stock": "bought_in", "operations": {}})
+        desc = str(p.get("description") or "bought-in item")[:80]
+        graphic = any(w in desc.lower() for w in _GRAPHIC)
+        parts.append({"name": desc.upper(), "kind": "graphic" if graphic else "bought_in",
+                      "sighted_material": desc[:60], "material_guess": "PRINTED_PAPER" if graphic else desc[:60].upper(),
+                      "quantity": max(1, int(_num(p.get("qty"), 1))), "quantity_basis": "SDI Live AI estimate",
+                      "assumed_blank_mm": {"length": 0, "width": 0, "thickness": 0}, "operations": [],
+                      "folds": 0, "flange_mm": 0, "blank_basis": "finished", "cutouts": []})
     names = " ".join(str(o.get("operation") or "").lower() for o in plan.get("operations") or [])
-    unit_ops = {"assembly": "assembl" in names or "build" in names, "packing": "pack" in names,
-                "welding": "weld" in names}
-    return {"product": (brief_text or "display unit")[:120], "parts": parts, "unit_operations": unit_ops,
-            "not_visible": []}
+    unit_ops = ["assembly"] if ("assembl" in names or "build" in names or parts) else []
+    h, w, d = (list(size_mm or []) + [0, 0, 0])[:3]
+    product = {"name": (brief_text or "display unit")[:80], "scale_cue": "the brief's own size", "variants": 1,
+               "assumed_overall_mm": {"height": int(_num(h)), "width": int(_num(w)), "depth": int(_num(d))}}
+    return {"product": product, "parts": parts, "unit_operations": unit_ops, "print_sets": [], "not_visible": []}
 
 
 # Run inside the engine's own Python, from its src folder. Reads {answer, brief, quantities} on stdin, writes one JSON
@@ -122,6 +165,9 @@ with contextlib.redirect_stdout(sys.stderr):
         summary = {"pages": [], "document_analysis": {}, "assumed_job_quantity": int(q), "quantity": int(q)}
         doc = estimator.estimate_document(copy.deepcopy(parts), summary)
         tot = costed_facts.job_totals(doc)
+        if not out.get("unknown"):
+            out["unknown"] = [str(p.get("description") or p.get("name") or "") for p in parts
+                              if str(p.get("concept_kind") or "").lower() == "unknown"]
         lines = []
         for pe in doc.get("part_estimates") or []:
             src = ((pe.get("cost_breakdown") or {}).get("system_cost") or {}).get("source") or {}
@@ -140,12 +186,12 @@ print(json.dumps(out, default=str))
 '''
 
 
-def run(plan, brief_text, quantities, stem="sdilive", timeout=None):
+def run(plan, brief_text, quantities, stem="sdilive", timeout=None, size_mm=None):
     """-> (result, '') or (None, why). result: {"quantities": [{"qty", "unit_gbp", "lines"}], "unpriced": [...]}"""
     src = os.path.join(engine_dir(), "src")
     if not os.path.isdir(src):
         return None, f"the estimating engine isn't at {engine_dir()}"
-    job = {"answer": answer_from_plan(plan, brief_text), "brief": brief_text, "stem": stem,
+    job = {"answer": answer_from_plan(plan, brief_text, size_mm), "brief": brief_text, "stem": stem,
            "quantities": [int(q) for q in quantities if _num(q) > 0] or [1]}
     if not job["answer"]["parts"]:
         return None, "the AI estimate has no bill of materials to price"
@@ -164,6 +210,8 @@ def run(plan, brief_text, quantities, stem="sdilive", timeout=None):
         return None, f"the estimating engine stopped ({tail[:200]})"
     if not got.get("ok"):
         return None, "the estimating engine stopped"
+    if got.get("unknown"):
+        return None, ("the engine couldn't place " + ", ".join(got["unknown"][:5]) + " - so no figure")
     if got.get("unpriced"):
         return None, ("the engine has no price for " + ", ".join(got["unpriced"][:5])
                       + (" and more" if len(got["unpriced"]) > 5 else "") + " - so no figure, rather than a wrong one")

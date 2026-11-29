@@ -1947,7 +1947,9 @@ def engine_lite_for(s):
     brief_text = "; ".join(f"{k}: {s['brief'].get(k)}" for k in ("client", "unit_type", "size", "materials",
                                                                   "colours_graphics", "lighting") if s["brief"].get(k))
     t0 = time.time()
-    res, why = ele.run(e["plan"], brief_text, qs, stem=f"SDILive-{s['id']}-{label}")
+    import pdf_pack
+    res, why = ele.run(e["plan"], brief_text, qs, stem=f"SDILive-{s['id']}-{label}",
+                       size_mm=pdf_pack.parse_size(str(s["brief"].get("size") or "")))
     print(f"estimate lite (engine) {s['id']} option {label}: {'done' if res else 'no figure'} in "
           f"{time.time() - t0:.0f}s {why[:160] if why else ''}", flush=True)
     return res, label, why

@@ -4929,7 +4929,9 @@ class EstimateLiteByTheEngineTests(unittest.TestCase):
         (src / "config.py").write_text("FALLBACK_PRICING_POLICY = {'enable_web_ai_fallback': True}\n")
         (src / "concept_scan.py").write_text(
             "def parts_from_concept(answer, stem, brief=''):\n"
-            "    return [{'name': p['name'], 'q': p['quantity'], 'kind': p['kind']} for p in answer['parts']]\n")
+            "    kinds = ('fabricated', 'bought_in', 'graphic')\n"
+            "    return [{'name': p['name'], 'q': p['quantity'], 'kind': p['kind'],\n"
+            "             'concept_kind': p['kind'] if p['kind'] in kinds else 'unknown'} for p in answer['parts']]\n")
         (src / "estimator.py").write_text(
             "import os\n"
             "PRICE = float(os.environ.get('FAKE_PRICE', '10'))\n"
@@ -4969,7 +4971,7 @@ class EstimateLiteByTheEngineTests(unittest.TestCase):
         with patch.dict(os.environ, {**self.env, "FAKE_PRICE": "0"}):
             res, why = ele.run(self.plan, "FSDU", [10])
         self.assertIsNone(res)
-        self.assertIn("no price for side panel", why)
+        self.assertIn("no price for SIDE PANEL", why)
 
     def test_no_engine_folder_is_said_plainly(self):
         import estimate_lite_engine as ele
@@ -4978,13 +4980,45 @@ class EstimateLiteByTheEngineTests(unittest.TestCase):
             self.assertIn("isn't at", ele.run(self.plan, "FSDU", [1])[1])
 
     def test_the_bill_reads_as_the_engines_own(self):
+        """Review finding 4: the engine takes only its own kind words and a LIST of its own operation names."""
         import estimate_lite_engine as ele
-        a = ele.answer_from_plan(self.plan, "FSDU")
-        side = a["parts"][0]
-        self.assertEqual((side["kind"], side["quantity"], side["assumed_blank_mm"]["thickness"]), ("sheet_metal", 2, 1.2))
-        self.assertTrue(side["operations"]["folding"])
-        self.assertEqual(len(side["cutouts"]), 6)
-        self.assertEqual(a["parts"][1]["kind"], "bought_in")
+        plan = dict(self.plan, wire_parts=[{"description": "shelf front rail", "qty": 4, "gauge_mm": 5, "length_mm": 560}],
+                    other_sheet=[{"description": "header", "material": "5mm foamex", "qty": 1, "length_mm": 600,
+                                  "width_mm": 250, "thickness_mm": 5}],
+                    operations=[{"operation": "Folding", "part": "side panel", "qty": 8},
+                                {"operation": "MIG Welding", "part": "shelf front rail", "qty": 4}])
+        plan["bought_in"] = plan["bought_in"] + [{"description": "header graphic", "qty": 1}]
+        a = ele.answer_from_plan(plan, "FSDU", [1600, 600, 400])
+        for p in a["parts"]:
+            self.assertIn(p["kind"], ele.CONCEPT_KINDS, p["name"])
+            self.assertIsInstance(p["operations"], list)
+            self.assertTrue(set(p["operations"]) <= set(ele.ENGINE_OPERATIONS), p["operations"])
+        side, rail, header = a["parts"][0], a["parts"][1], a["parts"][2]
+        self.assertEqual((side["kind"], side["quantity"], side["assumed_blank_mm"]["thickness"], side["folds"]),
+                         ("fabricated", 2, 1.2, 4))                        # 8 folds over 2 panels
+        self.assertEqual(side["operations"], ["laser_cutting", "folding", "deburring", "powder_coating"])
+        self.assertEqual(side["cutouts"], [{"what": "hole", "count": 6, "length_mm": 8, "width_mm": 8}])
+        self.assertEqual((rail["stock"]["form"], rail["stock"]["wire_mm"]), ("wire", 5))
+        self.assertIn("welding", rail["operations"])
+        self.assertEqual(header["stock"]["form"], "board")
+        self.assertEqual([p["kind"] for p in a["parts"][3:]], ["bought_in", "graphic"])
+        self.assertEqual(a["product"]["assumed_overall_mm"], {"height": 1600, "width": 600, "depth": 400})
+
+    @unittest.skipUnless(os.environ.get("SDI_ENGINE_DIR"), "set SDI_ENGINE_DIR to a ClaudeVision checkout to check the real mapper")
+    def test_the_real_engine_places_every_part(self):
+        import estimate_lite_engine as ele
+        a = ele.answer_from_plan(dict(self.plan, wire_parts=[{"description": "rail", "qty": 4, "gauge_mm": 5,
+                                                              "length_mm": 560}]), "FSDU", [1600, 600, 400])
+        f = self.dir / "answer.json"; f.write_text(json.dumps(a))
+        code = ("import json,sys;sys.path.insert(0,'.');import concept_scan as c;"
+                f"ps=c.parts_from_concept(json.load(open(r'{f}')),'t');"
+                "print(json.dumps([[p.get('concept_kind'),p.get('inferred_operations') or []] for p in ps]))")
+        r = subprocess.run([sys.executable, "-c", code], cwd=os.path.join(os.environ["SDI_ENGINE_DIR"], "src"),
+                           capture_output=True, text=True, timeout=120)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertNotIn("unknown", [k for k, _ in got])
+        self.assertIn("laser_cutting", got[0][1])
+        self.assertIn("welding", got[1][1])
 
     def test_asked_for_in_chat_it_answers_with_the_engines_figure(self):
         from unittest.mock import patch
