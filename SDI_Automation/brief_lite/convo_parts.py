@@ -72,7 +72,7 @@ def render_keys():
         got = {str(k) for k in (j.get("render_questions") or []) if str(k) in FIELDS}
     except Exception:                                          # noqa: BLE001
         got = set()
-    return (got or set(RENDER_KEYS)) | {"client", "unit_type"}
+    return (got or set(RENDER_KEYS)) | {"client", "unit_type", "colours_graphics"}
 FINAL_Q = "Any changes, or shall I finalise this one and make its GA and the client pack?"
 FINAL_OPTS = ["Make changes", "Finalise - GA + client pack"]
 EXTRA_Q = "That's all my questions. Is there anything else you know that should go in the brief - anything at all?"
@@ -229,6 +229,22 @@ def render_status(s):
     return f"{n} on screen" if n else "none made yet and none being made"
 
 
+def headline_questions():
+    if briefing_role() in ("customer_service", "design"):
+        return [*ANDY_Q, ("job_number", "Has a project code been assigned? Give it if known, or say 'not known'.", [])]
+    return ANDY_Q
+
+
+def briefing_instructions():
+    role = briefing_role()
+    code = ("You may ask for the assigned project code once, as an optional internal brief field."
+            if role in ("customer_service", "design") else
+            "Customer Service or Design assigns the project code. Never prompt this person for it. "
+            "Record it if volunteered. A project name is just a descriptive title.")
+    return (f"Briefing role: {role or 'unmapped'}. {code} Never infer the current code from a previous job. "
+            "On a new visual brief ask which colours and graphics to use. A client name alone does not specify colours.")
+
+
 def plan(b):
     """Every question still to ask, in order: what the picture needs, a repeat of a past job?, picture details,
     then Andy's template. Answers that make later questions pointless skip them ("no estimate" -> no estimating)."""
@@ -242,8 +258,9 @@ def plan(b):
     out += [x for x in jq if x[0] == "brand_assets" and b.get("output") != "GA only"]
     no_est = NOPE.match(str(b.get("estimate_required") or ""))
     ga_only = b.get("output") == "GA only"
-    for k, q, extra in PICTURE_Q + [x for x in jq if x[0] != "brand_assets"] + ANDY_Q:
-        if real(b.get(k)):
+    for k, q, extra in PICTURE_Q + [x for x in jq if x[0] != "brand_assets"] + headline_questions():
+        assumed_colour = k == "colours_graphics" and "(assumed" in str(b.get(k)).lower() and not b.get("_assume")
+        if real(b.get(k)) and not assumed_colour:
             continue
         if k in (b.get("_deferred") or []):
             continue   # asked twice without an answer: not asked again in turn - still open, and named before the build
@@ -257,7 +274,7 @@ def plan(b):
 
 
 def plan_total(b):
-    keys = list(NEED) + [k for k, _, _ in PICTURE_Q + ANDY_Q] + [k for k, _, when in JOB_Q if when(b)]
+    keys = list(NEED) + [k for k, _, _ in PICTURE_Q + headline_questions()] + [k for k, _, when in JOB_Q if when(b)]
     return len(keys), sum(1 for k in keys if real(b.get(k)))
 
 
@@ -276,7 +293,7 @@ def checklist(b):
     no_est = NOPE.match(str(b.get("estimate_required") or ""))
     ga_only = b.get("output") == "GA only"
     rows = [(k, NEED_Q.get(k, FIELDS[k][0] + "?")) for k in need_for(b)]
-    rows += [(k, q) for k, q, _ in PICTURE_Q + job_questions(b) + ANDY_Q]
+    rows += [(k, q) for k, q, _ in PICTURE_Q + job_questions(b) + headline_questions()]
     for k, q in rows:
         if k in seen or k not in FIELDS:
             continue
@@ -790,7 +807,7 @@ def converse(s, text, fast=False):
         "follow NEXT QUESTIONS in order unless the conversation makes another one obviously next.\n"
         f"TODAY: {date.today():%A %d %B %Y}. TIME NOW: {datetime.now():%H:%M} (the {('morning' if datetime.now().hour < 12 else 'afternoon' if datetime.now().hour < 17 else 'evening')}) - "
         "only greet with the right part of the day, or just 'Hi', and say who you are when you greet ('Morning Andy, Sid here').\n"
-        "FIELDS (id: meaning):\n" + "\n".join(f"- {k}: {v[0]}" for k, v in FIELDS.items()) + "\n\n"
+        + briefing_instructions() + "\nFIELDS (id: meaning):\n" + "\n".join(f"- {k}: {v[0]}" for k, v in FIELDS.items()) + "\n\n"
         "RULES:\n"
         "- Pull every field you can from each message; if they answer more than was asked, record it all and don't ask it again.\n"
         "- client is the brand/company SDI works for (TTI, Boots, SC Johnson); the store it goes into (Toolstation, Tesco, "
@@ -945,6 +962,11 @@ def ask_next(s, ch, t=None, ack=""):
         # it", but SDI Live never suggests skipping. Only the AM decides when they're done.
         ack = (ack.strip() + " A few questions so the render is right first time.").strip()
     keys = [k for k, _, _ in p]
+    proposed = t.get("ask") or ""
+    if briefing_role() not in ("customer_service", "design") and re.search(
+            r"\b(project|job)\s+(code|number|no\.)", proposed, re.I) and not re.search(
+            r"\b(previous|past|reference|repeat|earlier)\b", proposed, re.I):
+        t = {**t, "ask": "", "ask_field": "", "options": []}
     field = t.get("ask_field")
     extra_q = field == "other_notes" and int(b.get("_extra_n", 0)) < 4 and t.get("ask")
     if not p and not extra_q:
@@ -954,6 +976,12 @@ def ask_next(s, ch, t=None, ack=""):
         field = need_open[0] if need_open else keys[0]   # the picture's essentials always come first
     q = t.get("ask") if (extra_q or field == t.get("ask_field")) and t.get("ask") else dict((k, q) for k, q, _ in p)[field]
     opts = [o[:24] for o in (t.get("options") or []) if o][:4] if field == t.get("ask_field") else []
+    if not need_open and "colours_graphics" in keys and not b.get("_assume"):
+        field = "colours_graphics"
+        q = next(question for key, question, _ in p if key == field)
+        opts, extra_q = [], False
+    elif field == "project_name":
+        q, opts = "What descriptive name should we give this project?", []
     if field == "repeat_of":
         jobs = [x.split(" ")[0] for x in (b.get("_same_before") or "").split("; ") if x][:2]
         if field != t.get("ask_field") or not t.get("ask"):

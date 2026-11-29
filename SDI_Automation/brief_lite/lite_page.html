@@ -94,7 +94,7 @@ button{font:inherit;cursor:pointer}a{color:inherit}
 .opt .dir{font-weight:700;font-size:13.5px}.opt .src{color:var(--muted);font-size:12px;margin:2px 0 10px}
 .acts{display:flex;gap:8px;flex-wrap:wrap}
 .estrow{margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#e3e3dc);font-size:12px;color:var(--muted)}.estrow b{color:inherit}
-body.el-off .estb .el{display:none}body.el-off .estb{grid-template-columns:repeat(2,1fr)}
+body.el-off .estb .el{display:none}body.el-off .runner-detail{display:none}body.el-off .estb{grid-template-columns:repeat(2,1fr)}
 .estb{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}.estb .btn{display:flex;flex-direction:column;align-items:center;padding:6px 4px;font-size:13px;line-height:1.2}.estb small{font-size:11px;font-weight:400;opacity:.75}
 .btn{height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .btn:hover{background:var(--soft)}
@@ -1298,7 +1298,7 @@ function aiCard(e){if(!e||!e.prices)return null;const gbp=v=>"£"+(+v).toLocaleS
   <div class="bpn" style="font-size:15px">${e.prices.map(p=>`<span>${gbp(p.unit_gbp)} a unit at ${esc(p.qty)}</span>`).join(" · ")}<i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
   ${(e.assumptions||[]).length?`<div class="bpw">Assumed: ${e.assumptions.map(esc).join("; ")}</div>`:""}${e.risk?`<div class="bpw">Biggest risk: ${esc(e.risk)}</div>`:""}
   ${e.method==="sdi"?`<div class="bpw"><b>Costed SDI's way:</b> the AI wrote the bill of materials and route; SDI's own estimate sheet priced it - SDI's rates, steel and set-up times.${e.workbook?` <a href="/api/sdi-workbook/${esc(sid)}">Download it as SDI's estimate sheet (DRAFT)</a>`:""}</div>`:""}
-  <div class="bpf">Costed by the AI model from the render and brief${e.yardstick?`, against SDI's ${esc(e.yardstick.job)} (${gbp(e.yardstick.today)} a unit today)`:""}. For the estimating engine's figure: <button class="vo-link" type="button" data-say="Estimate Lite">Estimate Lite</button> (5-15 minutes).</div></div>`)}
+  <div class="bpf">Costed by the AI model from the render and brief${e.yardstick?`, against SDI's ${esc(e.yardstick.job)} (${gbp(e.yardstick.today)} a unit today)`:""}. <span class="runner-detail">For the estimating engine's figure: <button class="vo-link" type="button" data-say="Estimate Lite">Estimate Lite</button> (5-15 minutes).</span></div></div>`)}
 // 21 Nov 2026 (James: "an estimate needs to be produced. every time"): when a design is chosen the server works out its
 // estimate straight away - past jobs first, the AI estimate when there's no close past job. This holds its place, then
 // becomes that estimate's own card; in a call Sid says it in a sentence.
@@ -1334,14 +1334,14 @@ function qeCard(q){if(!q||!q.base)return null;const gbp=v=>"£"+Math.round(+v).t
   <tr class="qtot"><td>Per unit at ${esc(b.qty)}</td><td>${gbp(q.unit_gbp)}</td></tr></table>
   <div class="bpn" style="font-size:15px">${(q.prices||[]).map(p=>`<span>${gbp(p.unit_gbp)} at ${esc(p.qty)}</span>`).join(" · ")}<i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
   ${(q.assumptions||[]).length?`<div class="bpw">Assumed: ${q.assumptions.map(esc).join("; ")}</div>`:""}
-  <div class="bpf">Past jobs in range: ${gbp(q.band.low)}-${gbp(q.band.high)} (${esc(q.band.n)} quote${q.band.n==1?"":"s"}). More detail: <button class="vo-link" type="button" data-say="AI estimate">AI estimate</button> (about a minute) &middot; <button class="vo-link" type="button" data-say="Estimate Lite">Estimate Lite</button> (the estimating engine, 5-15 minutes).</div></div>`)}
+  <div class="bpf">Past jobs in range: ${gbp(q.band.low)}-${gbp(q.band.high)} (${esc(q.band.n)} quote${q.band.n==1?"":"s"}). More detail: <button class="vo-link" type="button" data-say="AI estimate">AI estimate</button> (about a minute) <span class="runner-detail">&middot; <button class="vo-link" type="button" data-say="Estimate Lite">Estimate Lite</button> (the estimating engine, 5-15 minutes).</span></div></div>`)}
 function bpCard(bp){if(!bp)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");
  const conf=String(bp.confidence||"").split(" - ")[0];
  const rows=(bp.basis||[]).map(u=>`<li><b>${esc(u.job)}</b> ${esc(u.name||"")} - ${gbp(u.unit_cost)} a unit${u.qty?" for "+esc(u.qty):""}${u.date?" ("+esc(String(u.date).slice(0,4))+")":""} &rarr; ${gbp(u.today)} today${bp.qty?" at "+esc(bp.qty):""}</li>`).join("");
  return block(`<div class="card bp"><div class="ch"><span class="ico">💷</span><b>Internal guide price - not for the client</b></div>
   <div class="bpn">${gbp(bp.low)} - ${gbp(bp.high)} <span>a unit${bp.qty?" at "+esc(bp.qty)+" units":""}</span><i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
   <div class="bpw">Worked out from:<ul>${rows}</ul>${esc(bp.method||"")}${bp.director?`<br>The design director's reading for this design: ${esc(bp.director)}`:""}</div>
-  <div class="bpf">A guide from SDI's past prices, not an estimate. For a priced breakdown of this design, ask for <b>Estimate Lite</b>.</div></div>`)}
+  <div class="bpf">A guide from SDI's past prices, not an estimate. For a line-by-line breakdown, ask for an AI estimate.</div></div>`)}
 function m3dCard(m,cap,label){if(!m||!m.parts)return null;const id="m3d"+Math.random().toString(36).slice(2,8);
  const el=block(`<div class="card m3d"><div class="ch"><span class="ico">🧊</span>${md(cap||"3D model")}</div><canvas id="${id}" width="720" height="540" aria-label="3D model of the unit - drag to turn it"></canvas><div class="m3dh">Drag to turn it &middot; double-tap to reset</div></div>`);
  setTimeout(()=>m3dRun(document.getElementById(id),m),0);if(label)real3d(el,label);return el}
@@ -1489,7 +1489,7 @@ function render(x){
    ${x.check_note&&!x.check_ok?`<div class="note">⚠ ${esc(x.check_note)}</div>`:""}
    <div class="acts"><button class="btn pri" data-a="use">✓ Use this</button><button class="btn" data-a="chg">✎ Change…</button><a class="btn ghost" href="${x.url}" download>⬇</a></div>
    <div class="estrow"><b>Estimate this design</b> (internal guide to the cost to make - not a selling price, not for the client)
-    <div class="estb"><button class="btn" type="button" data-say="Quick estimate for option ${esc(L)}" title="SDI's closest past job, adjusted for this design">Past jobs<small>seconds</small></button><button class="btn" type="button" data-say="AI estimate for option ${esc(L)}" title="The AI model costs the design part by part">AI estimate<small>about a minute</small></button><button class="btn el" type="button" data-say="Estimate Lite for option ${esc(L)}" title="SDI's estimating engine prices it - the longest and most thorough">Estimate Lite<small>5-15 minutes</small></button></div></div></div>`;
+    <div class="estb"><button class="btn" type="button" data-say="Quick estimate for option ${esc(L)}" title="SDI's closest past job, adjusted for this design">Adjusted past jobs<small>seconds</small></button><button class="btn" type="button" data-say="AI estimate for option ${esc(L)}" title="The AI model costs the design part by part">AI estimate (LLM)<small>about a minute</small></button><button class="btn el" type="button" data-say="Estimate Lite for option ${esc(L)}" title="SDI's estimating engine prices it - the longest and most thorough">Estimate Lite<small>5-15 minutes</small></button></div></div></div>`;
   c.querySelector('[data-a="use"]').onclick=()=>{document.querySelectorAll(".opt").forEach(o=>o.classList.toggle("chosen",o===c));send(`Option ${L} is the one - send me the client sheet`);whyChips(c,"option_chosen")};
   c.querySelector('[data-a="chg"]').onclick=()=>{t.value=`Option ${L}: `;t.focus()};
   picFeedback(c,L,x.kind||"render");
@@ -1831,6 +1831,19 @@ const MAYBE_DONE=/\b(we'?re (done|finished)|that'?s (all|it|everything)|all done
 function hangsUp(tx){return BYE.test(tx)&&tx.split(/\s+/).length<=8&&!/\b(info|information|details|have|got|know|brief|pack|pdf|build|make|generate|render|document|questions?)\b/i.test(tx)}
 function saidBye(said){said=said||"";return /\b(good ?bye|bye|take care|speak soon|talk soon)\b/i.test(said)&&!/\?/.test(said)}
 function dropLog(tx,why){try{fetch("/api/rt/drop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,why,text:String(tx||"").slice(0,300),noisy:!!(rt&&rt.noisy),peak:rt&&rt.peak})})}catch(e){}}
+function postVoiceLine(text){
+ const call=rt,session=sid;
+ // 29 Nov 2026: in order, one after another - but one line that fails to save never stops the lines after it being saved
+ call.transcriptLog=(call.transcriptLog||Promise.resolve()).catch(()=>{}).then(async()=>{
+  const response=await fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session,role:"user",text})});
+  if(!response.ok)throw Error("Voice transcript was not saved");
+  return response.json();
+ });
+ return call.transcriptLog.catch(error=>{
+  if(call===rt&&!call.logFailed){call.logFailed=true;toast("Voice could not save your words. Reconnect the call before continuing.")}
+  throw error;
+ });
+}
 async function rtHeard(tx,itemId){
  // 21 Nov 2026 (James: "can we switch to Ray?" - "I can't switch to Ray"): the call ends and starts again with them
  {const m=/\b(switch|swap|change|go|hand( me)? over|put me through)( me)?( back| over)? to (sid|beth|ray|isla)\b|\b(can i|let me|i'?d like to|i want to) (talk|speak) to (sid|beth|ray|isla)\b/i.exec(String(tx||""));
@@ -1852,23 +1865,23 @@ async function rtHeard(tx,itemId){
  if(!tx||/^[\W_]*$/.test(tx)||/^(uh+|um+|hmm+|mm+|ah+|er+|mhm+|uh[- ]?huh|aha)[.!?,\s]*$/i.test(tx))return;
  // a faint voice - someone behind, not the AM at the mic: never taken as an answer. Asked about once, then ignored.
  // a short "no", "yes", "stop" is a real answer however quietly it's said (27 Oct 2026: "no no" was ignored)
- const faint=rt.noisy&&(rt.peak||0)<Math.max(0.006,(rt.floor||0)*1.6)&&!rt.held&&!/^\W*(no+|nope|nah|yes|yeah|yep|yup|ok(ay)?|sure|right|correct|exactly|stop|both|none|neither|done|finali[sz]e|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(tx);   // only in a noisy room - a laptop mic is quiet
+ const faint=rt.noisy&&(rt.peak||0)<Math.max(0.006,(rt.floor||0)*1.6)&&!rt.held&&!/^\W*(no+|nope|nah|yes|yeah|yep|yup|ok(ay)?|sure|right|correct|exactly|stop|hold off|go ahead|both|none|neither|done|finali[sz]e|\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(tx);   // only in a noisy room - a laptop mic is quiet
  if(faint){dropLog(tx,"faint");noisyHit();const now=Date.now();if(!rt.lastFaint||now-rt.lastFaint>25000){rt.lastFaint=now;
    rtSay({type:"conversation.item.create",item:{type:"message",role:"user",content:[{type:"input_text",text:"[Showroom: that was very faint - probably someone in the background, heard as: \""+tx.slice(0,120)+"\". Do NOT treat it as the AM's answer or note anything from it. Ask the AM in a few words to say it again.]"}]}});
    rtSay({type:"response.create"})}return}
  voCap(tx,"you");
- if(/^\W*(please\s+)?(stop|cancel|hold on)(\s+(it|this|that|the (render|drawing|pack|ga)|now|please|making it))*\W*$/i.test(tx)){if(stopAll()){if(sid)fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,role:"user",text:tx})}).catch(()=>{});return}}
+ if(/^\W*(please\s+)?(stop|cancel|hold on)(\s+(it|this|that|the (render|drawing|pack|ga)|now|please|making it))*\W*$/i.test(tx)){if(stopAll()){if(sid)postVoiceLine(tx).catch(()=>{});return}}
  // 2 Nov 2026: "show me the client pack / GA / render / brief" -> scroll to what is already made
  {const m=/\b(show|see|open|where)\b.*\b(client pack|client sheet|pack|pdf|brief pdf|brief|document|doc|ga|render|drawing)\b/i.exec(tx);if(m&&!/\b(past|previous|before|history)\b/i.test(tx)){const k=m[2].toLowerCase();const els=[...log.querySelectorAll(k==="render"?".opt":/ga|drawing/.test(k)?".card.ga":".doc")].filter(e=>/pdf|pack|sheet|ga/i.test(k)?/pdf|pack|sheet|GA/i.test(e.textContent):true);const el=els[els.length-1];if(el){LS.showing=true;LS.past=true;lsBlur(false);el.scrollIntoView({behavior:"smooth",block:"center"});el.classList.add("spot");setTimeout(()=>el.classList.remove("spot"),4000)}}}
  // 11 Nov 2026: "that's all the information I have" / "that's all, build it" is about the brief, not a goodbye - it goes
  // to the voice, which asks "are you sure that's everything?" before building. Only a goodbye ends the call.
  rt.maybeDone=MAYBE_DONE.test(tx);
  if(hangsUp(tx)){rt.closing=true;
-  if(sid)fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,role:"user",text:tx})}).catch(()=>{});
+  if(sid)postVoiceLine(tx).catch(()=>{});
   rtSay({type:"conversation.item.create",item:{type:"message",role:"user",content:[{type:"input_text",text:"[Showroom: the AM is finishing. Say one short, warm goodbye line (everything is saved in the chat) - nothing else, no question.]"}]}});
   rtSay({type:"response.create"});return}
  // answer fast: don't wait for the server longer than ~0.35s; if it starts a render later, it's still shown and announced
- let j={},late=false;const lp=sid?fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,role:"user",text:tx})}).then(r=>r.json()).catch(()=>({})):Promise.resolve({});rtContext(3500);
+ let j={},late=false;const lp=sid?postVoiceLine(tx).catch(()=>({})):Promise.resolve({});rtContext(3500);
  j=await Promise.race([lp,new Promise(r=>setTimeout(()=>{late=true;r({})},350))]);
  if(j.ignored)return;
  if(j.turn){const what=j.kind==="show_ref"?"putting that past job's drawing / pictures on screen now - when it's there, ask if that's the one to follow":j.kind==="show_past"?"putting SDI's past work for this client on screen now":"making the concept render now (anything it has to assume is marked)";
@@ -2019,7 +2032,13 @@ async function rtTool(call_id,name,args){
  const LBL={make_concepts:"Making the concepts and checking them…",choose_option:"Drawing the GA and the client sheet…",change_option:"Changing that option…",more_options:"Making more options…",finish_brief:"Building the full brief PDF…",show_past_work:"Looking through SDI's history…",show_views:"Drawing it from other angles…"};
  // 25 Nov 2026: a dropped connection is tried once more (a second render is refused as busy, never drawn twice), then
  // the voice gets plain words to say - never "Failed to fetch"
- let j;for(let i=0;i<2&&!j;i++){try{j=await fetch("/api/rt/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,name,arguments:args})}).then(r=>r.json())}
+ let j;
+ if(["make_concepts","more_options","change_option","show_views"].includes(name)){
+  const call=rt;
+  try{await call.transcriptLog}catch(e){j={output:JSON.stringify({error:"A voice instruction could not be saved. Reconnect the call and confirm before drawing."})}}
+  if(call!==rt)return;
+ }
+ for(let i=0;i<2&&!j;i++){try{j=await fetch("/api/rt/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,name,arguments:args})}).then(r=>r.json())}
   catch(e){if(i===0){reportProblem("rt tool "+name+": "+((e&&e.message)||e));await new Promise(z=>setTimeout(z,1500))}
    else j={output:JSON.stringify({error:"the connection to SDI Live dropped for a moment - tell the AM in one short sentence and offer to try that again"})}}}
  if(j.transcription&&j.transcription.prompt&&rt){rt.hints=[...(rt.hints||[]),((j.transcription.prompt||"")+" "+(j.transcription.keywords||[]).join(", ")).trim()].slice(-3);rt.tr=j.transcription;   // the brief named more: the transcriber listens for it too

@@ -2035,7 +2035,7 @@ class TheVoiceHasTheSavedChatTests(unittest.TestCase):
         r = subprocess.run([NODE, "-e", src], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), {"calls": 3, "sent": ["I1", "I2"]})
-        for where in ('role:"user",text:tx})}).then(r=>r.json()).catch(()=>({})):Promise.resolve({});rtContext(3500);',
+        for where in ('postVoiceLine(tx).catch(()=>({})):Promise.resolve({});rtContext(3500);',
                       'body:JSON.stringify({session:sid,role,text})}).catch(()=>{});rtContext(3500);',
                       'output:j.output||"{}"}});rtContext(600);'):
             self.assertIn(where, PAGE)        # after the AM's line, the voice's line, and every tool's answer
@@ -3033,7 +3033,7 @@ class ClientPackFirstAndOnRequestTests(unittest.TestCase):
         old = open(p, encoding="utf-8").read() if os.path.exists(p) else None
         try:
             _json.dump({"render_questions": ["size", "lighting", "not_a_field"]}, open(p, "w", encoding="utf-8"))
-            self.assertEqual(convo.render_keys(), {"client", "unit_type", "size", "lighting"})
+            self.assertEqual(convo.render_keys(), {"client", "unit_type", "size", "lighting", "colours_graphics"})
         finally:
             if old is None:
                 os.remove(p)
@@ -3262,6 +3262,14 @@ class PricingOnlyWhenAskedTests(unittest.TestCase):
 class MattsNotYetHoldsTests(unittest.TestCase):
     """25 Nov 2026 (Matt: "still jumps into visual without having all questions answered"): he said "not yet", then
     "New design" to "a repeat of 11367, or a new design?" - which counted as asking for a render, and it drew."""
+
+    def test_declining_a_visual_does_not_request_one(self):
+        for line in ("Don't make the visual yet", "Please don’t draw a render now."):
+            with self.subTest(line=line):
+                self.assertFalse(L.asks_for_visual(line))
+                _, session = say(new_chat(), line, {"client": "Tesco", "unit_type": "gondola end"}, "want_visuals")
+                self.assertFalse(session["brief"].get("_render_asked"))
+                self.assertTrue(session["brief"].get("_offer_declined"))
 
     def test_new_design_as_an_answer_is_not_an_ask(self):
         for line in ("New design", "new design", "a new design please", "it's a new design", "Something new"):
@@ -4306,11 +4314,11 @@ class EstimateLiteWaitsForTheNewServer(unittest.TestCase):
     """23 Nov 2026 - James: the estimating runners are needed for the TTI conference; Estimate Lite waits for the new
     server. Off unless "estimate_lite_on": true - asked for meanwhile, the AI estimate is done instead."""
 
-    def test_off_by_default_and_the_ai_estimate_instead(self):
+    def test_off_by_default_and_offers_a_choice_without_starting_a_job(self):
         self.assertFalse(L.estimate_lite_on())
-        src = (WORK / "brief_lite" / "lite_app.py").read_text(encoding="utf-8")
-        i = src.index("def estimate_lite_turn(s, ch):")
-        self.assertIn("return ai_estimate_turn(s, ch)", src[i:i + 600])
+        out, _ = say(new_chat(), "SDI Live estimate", intent="ai_estimate")
+        self.assertIn("No estimating runner is allocated", json.dumps(out))
+        self.assertEqual(L.estimate_lite_start({})[0], None)
         page = (WORK / "brief_lite" / "lite_page.html").read_text(encoding="utf-8")
         self.assertIn('body.el-off .estb .el{display:none}', page)
 
@@ -4666,11 +4674,164 @@ class TheArchitecturePageTests(unittest.TestCase):
             self.assertEqual(c.get("/architecture").status_code, 404)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("<h1>SDI Live Architecture</h1>", encoding="utf-8")
-            r = c.get("/architecture")
-            self.assertEqual(r.status_code, 200)
-            self.assertIn("SDI Live Architecture", r.get_data(as_text=True))
+            with c.get("/architecture") as r:
+                self.assertEqual(r.status_code, 200)
+                self.assertIn("SDI Live Architecture", r.get_data(as_text=True))
         finally:
             if had is None:
                 p.unlink(missing_ok=True)
             else:
                 p.write_bytes(had)
+
+
+class BriefingRoleAndColourTests(unittest.TestCase):
+    def test_role_applies_to_caller_and_background_worker_only(self):
+        import queue
+        for role in ("account_manager", "customer_service", "design", "unexpected"):
+            headers = {"X-SDI-User": "test@example.com", "X-SDI-Briefing-Role": role}
+            result = queue.Queue()
+            with L.app.test_request_context(headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+                L.start_brief_worker(lambda: result.put((L.briefing_role(), convo.plan({}), convo.checklist({}))))
+            actual, questions, checks = result.get(timeout=3)
+            owns_code = role in ("customer_service", "design")
+            self.assertEqual(actual, role if role != "unexpected" else "account_manager")
+            self.assertEqual(any(k == "job_number" for k, _, _ in questions), owns_code)
+            self.assertEqual(any(row["key"] == "job_number" for row in checks), owns_code)
+            self.assertEqual(L.briefing_role(), "")
+            with L.app.test_request_context(headers=headers, environ_base={"REMOTE_ADDR": "192.0.2.41"}):
+                self.assertEqual(L.briefing_role(), "")
+
+    def test_portal_role_and_existing_role_file_work_on_the_same_brief(self):
+        from unittest.mock import patch
+        saved = {"name": "Other person"}
+        brief = {"job_number": "TBC (internal: added by Customer Service or Design)"}
+        headers = {"X-SDI-User": "jane.smith@example.com"}
+        with patch.object(L, "_roles", return_value={"people": {"Jane Smith": "design"}}):
+            with L.app.test_request_context(headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+                self.assertEqual(L.role_of(saved), "design")
+                L.fill_for_role(saved, brief)
+                self.assertIn("job_number", [k for k, _, _ in convo.plan(brief)])
+            headers["X-SDI-Briefing-Role"] = "account_manager"
+            with L.app.test_request_context(headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+                L.fill_for_role(saved, brief)
+                self.assertIn("Customer Service or Design", brief["job_number"])
+                self.assertNotIn("job_number", [k for k, _, _ in convo.plan(brief)])
+                brief["job_number"] = "13456"
+                L.fill_for_role(saved, brief)
+                self.assertEqual(brief["job_number"], "13456")
+
+    def test_new_visual_brief_asks_colour_and_accepts_the_answer(self):
+        who = new_chat()
+        brief = {"client": "Test Client", "unit_type": "FSDU", "materials": "steel", "size": "1500 x 600 x 400 mm",
+                 "placement": "aisle end", "lighting": "none", "products_held": "shampoo"}
+        say(who, "a client pack for this display", brief)
+        out, s = say(who, "client pack")
+        self.assertTrue(any(row.get("field") == "colours_graphics" for row in out), out)
+        out, s = say(who, "Navy sides and a white header", {"colours_graphics": "Navy sides and a white header"})
+        self.assertNotIn("colours_graphics", [k for k, _, _ in convo.plan(s["brief"])])
+        self.assertNotIn("colours_graphics", [k for k, _, _ in convo.render_plan({"output": "GA only"})])
+
+    def test_runner_needs_both_settings(self):
+        from unittest.mock import patch, mock_open
+        for allocated, enabled, expected in (("no", True, False), ("yes", False, False), ("yes", True, True)):
+            with patch.dict(os.environ, {"SDI_LIVE_RUNNER_ALLOCATED": allocated}), patch(
+                    "builtins.open", mock_open(read_data=json.dumps({"estimate_lite_on": enabled}))):
+                self.assertEqual(L.estimate_lite_on(), expected)
+
+class VoiceRenderHoldTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import patch
+        self.client = L.app.test_client()
+        _, self.session = say(new_chat(), "Tesco needs a gondola", {"client": "Tesco", "unit_type": "gondola"})
+        self.sid = self.session["id"]
+        self.session["brief"].update(_pack="both", design_route="new", _render_asked=1)
+        L.save_session(self.session)
+        L.log_msg(self.sid, "in", "Make the visual")
+        self.starts = []
+        def launch(*args, **kwargs):
+            self.starts.append(L._session_by_id(self.sid)["brief"].get("lighting"))
+            jid = "hold-test-" + self.sid
+            L.JOBS[jid] = {"done": True}
+            return jid
+        for name, replacement in (("_start_turn", launch), ("_busy_until_done", lambda *args: None),
+                                   ("start_brief_worker", lambda fn: fn())):
+            stub = patch.object(L, name, replacement)
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def line(self, line, role="user"):
+        response = self.client.post("/api/rt/log", json={"session": self.sid, "role": role, "text": line})
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def tool(self, client=None):
+        response = (client or self.client).post("/api/rt/tool", json={
+            "session": self.sid, "name": "make_concepts", "arguments": {"design_route": "new"}})
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.get_json()["output"])
+
+    def test_hold_lighting_resume_then_retried_tool(self):
+        self.line("Hold off.")
+        self.assertIn("on hold", self.tool()["note"])
+        self.line("What lighting should it have?", role="assistant")
+        SAID["Warm white lighting"] = ({"lighting": "warm white"}, "answer")
+        self.line("Warm white lighting")
+        self.assertEqual(L._session_by_id(self.sid)["brief"]["lighting"], "warm white")
+        self.assertIn("on hold", self.tool()["note"])
+        self.assertEqual(self.starts, [])
+        self.assertEqual(self.line("Go ahead.")["kind"], "make_concepts")
+        self.assertEqual(self.starts, ["warm white"])
+        self.line("Go ahead.")
+        self.assertIn("already been used", self.tool()["note"])
+        self.assertEqual(self.starts, ["warm white"])
+
+    def test_upstream_hold_phrase_survives_the_five_line_window(self):
+        self.line("Before you draw it, the shelves are glass")
+        for line in ("four shelves", "steel base", "aisle end", "warm white lighting", "navy sides", "standard fixings"):
+            self.line(line)
+        self.assertIn("on hold", self.tool()["note"])
+        self.assertEqual(self.starts, [])
+        self.assertEqual(self.line("Go ahead")["kind"], "make_concepts")
+        self.assertEqual(len(self.starts), 1)
+
+    def test_concurrent_tool_retries_share_one_resume(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.line("Hold off")
+        L.log_msg(self.sid, "in", "Go ahead", voice_input=True)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: self.tool(L.app.test_client()), range(2)))
+        self.assertEqual(sum(bool(r.get("started")) for r in results), 1)
+        self.assertEqual(len(self.starts), 1)
+
+    def test_after_the_resumed_render_another_option_is_a_new_request(self):
+        self.line("Hold off.")
+        self.line("Go ahead.")
+        self.assertEqual(len(self.starts), 1)
+        r = self.client.post("/api/rt/tool", json={"session": self.sid, "name": "more_options", "arguments": {}})
+        out = json.loads(r.get_json()["output"])
+        self.assertNotIn("already been used", out.get("note", ""), out)
+        self.assertEqual(len(self.starts), 2, out)
+        self.assertIn("already been used", self.tool()["note"])        # the same go-ahead still can't start twice
+
+    def test_go_ahead_with_lighting_does_not_release_a_render(self):
+        self.line("Hold off on the render")
+        self.line("Go ahead with the lighting")
+        self.assertIn("on hold", self.tool()["note"])
+        self.assertEqual(self.starts, [])
+
+
+class OneLostLineNeverStopsTheRestTests(unittest.TestCase):
+    """29 Nov 2026 (integrating the reviewed voice-hold patch): spoken lines are saved one after another, in order - but
+    one line that fails to save (a dropped connection) must never stop every later line of the call being saved."""
+
+    def test_lines_after_a_failed_one_are_still_saved_in_order(self):
+        h = PAGE
+        fn = h[h.index("function postVoiceLine(text){"):h.index("async function rtHeard")]
+        src = ("let posted=[],fail=1;let rt={},sid='s';function toast(){}\n"
+               "global.fetch=async(u,o)=>{const t=JSON.parse(o.body).text;if(t==='two'&&fail){fail=0;throw Error('drop')}"
+               "posted.push(t);return {ok:true,json:async()=>({})}};\n" + fn +
+               "\n(async()=>{for(const t of ['one','two','three','four']){postVoiceLine(t).catch(()=>{})}"
+               "await new Promise(r=>setTimeout(r,50));console.log(JSON.stringify(posted))})();")
+        r = subprocess.run([NODE, "-e", src], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["one", "three", "four"])

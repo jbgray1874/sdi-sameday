@@ -68,9 +68,8 @@ SLOW = {"make_concepts", "choose_option", "change_option", "more_options", "fini
 NOW_DO = {   # 4 Nov 2026: tightened with VOICE_RULES - each says only what this stage adds
     "pack": "Ask once which pack: the client pack (render, its GA, a one-page client sheet), the SDI internal brief pack, "
             "or both. Their answer -> set_pack. If they carry on about the job instead, follow them: it's both.",
-    "render_q": "They want the client pack only. Ask only what the picture can't be drawn without, one short question at a time: what it is, rough size "
-                "(H x W x D - 'you choose' is fine), what it holds, colours and graphics. Not materials, lighting, fixing "
-                "or placement now - record them if mentioned. Draw nothing until they ask.",
+    "render_q": "Use the open render questions in next_questions, one at a time. Ask about colours and graphics "
+                "explicitly if still open. Accept 'you choose' and record volunteered details. Draw only when asked.",
     "route": "Ask once: a past SDI job or file to follow (a number, a name, 'the latest one'), or something new? A named "
              "job -> liked_job, then make_concepts with design_route past; new -> new; a bit of both -> mix.",
     "confirm": "Say the clash in check_with_am in one sentence, suggest what's usual, and ask: keep it as they said, or "
@@ -145,8 +144,7 @@ TOOLS = [
                     "adjusted for what's different about this design - each adjustment with its £ and reason. Call it when "
                     "the AM asks about budget, pricing, a ballpark, how much it'll cost, a quick / past-jobs estimate, or just "
                     "'an estimate' without saying which. Internal only, "
-                    "never for the client. Then offer the two fuller ones once: the AI estimate (line by line, about a minute) "
-                    "or Estimate Lite (the estimating engine, 5-15 minutes).",
+                    "never for the client. If they want a breakdown, offer the AI estimate (line by line, about a minute).",
      "parameters": {"type": "object", "properties": {}}},
     {"type": "function", "name": "show_3d",
      "description": "Put a 3D model of the unit on screen that the AM can drag to turn round - made from the brief's "
@@ -367,6 +365,10 @@ def instructions(s, mid_call=False):
     c = characters.of(s)
     return characters.say_name(
         characters.voice_rules(VOICE_RULES, c)
+        + "\n" + convo.briefing_instructions()
+        + ("\n" + voice_render_note("held") if voice_render_state(s["id"])[0] == "held" else "")
+        + ("\nNo estimating runner is allocated. Offer AI estimate or adjusted past jobs when pricing is requested."
+           if not estimate_lite_on() else "")
         + "\n# This call\n"
         # 21 Nov 2026 (James's call): a radio commentary near the mic reached the voice as the AM, and "Hi Beth" was
         # answered with a crisis helpline
@@ -518,7 +520,8 @@ def session_config(s, far=True, model=None, live=True):
                                 "noise_reduction": {"type": "far_field" if far else "near_field"}},
                       "output": {"voice": characters.of(s)["rt_voice"] if characters.key((s.get("brief") or {}).get("_character")) != "sid"
                                  else RT_VOICE, "speed": 1.08}},
-            "tools": TOOLS, "tool_choice": "auto"}
+            "tools": [tool for tool in TOOLS if tool["name"] != "estimate_lite" or estimate_lite_on()],
+            "tool_choice": "auto"}
 
 
 def tool_intent(name, a):
