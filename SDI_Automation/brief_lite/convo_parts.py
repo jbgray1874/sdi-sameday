@@ -385,6 +385,21 @@ LIT = r"\b(lit|light(ing|box)?|led|illuminat\w*|screen|monitor|backlit|neon)\b"
 TALL = r"\b(totem|plinth|window|outdoor|forecourt|two[- ]sided|double[- ]sided|island|podium)\b"
 COUNTER = r"\b(counter ?(top|unit|display|stand)?|countertop|cdu|till ?point|till)\b"
 CARD = r"\b(card|cardboard|corrugated|board|paper)\b"
+# 1 Dec 2026 (James's test: "it's going to be by the counter" for a 6 ft free-standing unit, and Sid wrote it up as
+# "counter-top, free-standing"): "by / near / next to the counter" is WHERE a floor unit stands, not a counter unit. Only
+# a counter unit in the unit type, or "on the counter" as the place, counts - and never anything 1.2 m tall or more.
+NEAR_COUNTER = r"\b(by|near|next to|beside|behind|in front of|alongside|close to|opposite|at the side of)\s+(the\s+|a\s+)?(counter|till)"
+
+
+def counter_unit(b):
+    import pdf_pack
+    hwd = pdf_pack.parse_size(b.get("size"))
+    if hwd and hwd[0] >= 1200:
+        return False
+    if re.search(r"\b(free ?standing|floor ?stand\w*|fsdu|totem|gondola|wall ?bay)\b", _txt(b, "unit_type")):
+        return False
+    place = re.sub(NEAR_COUNTER, " ", _txt(b, "placement"), flags=re.I)
+    return bool(re.search(COUNTER, _txt(b, "unit_type")) or re.search(r"\bon (the |a )?(counter|till)\b|" + COUNTER, place))
 
 JOB_Q = [   # (field, question, when)
     ("brand_assets", "{client} is new to SDI, so I'll design from what you send - can you drop in product photos, the logo and "
@@ -444,7 +459,7 @@ def adapt(s):
     auto = {}
     if re.search(r"\bwall ?bay\b", kind):
         auto["fixing"] = "Fixed to the wall (assumed - wall bay)"
-    if re.search(COUNTER, kind):
+    if counter_unit(b):
         auto["fixing"] = "Counter-top, free-standing (assumed - counter unit)"
         auto["installation"] = "Not needed - counter unit (assumed)"
     if re.search(CARD, mats):
@@ -911,7 +926,9 @@ def ask_offer(s, ch, ack=""):
     """Asked once, when the questions run out: the AM decides when anything is drawn (Matt, 20 Nov 2026)."""
     b = s["brief"]
     if b.get("_offer_asked"):
-        ch.text(((ack.strip() + " ") if ack.strip() else "") + "Say \"make the visual\" whenever you're ready.")
+        # 1 Dec 2026 (James: "it's pushing me to do the render"): offered once - after that, just take the detail in
+        if ack.strip():
+            ch.text(ack.strip())
         return ch, s
     b["_offer_asked"], b["_asking"] = 1, ["_offer"]
     save_session(s)
@@ -947,7 +964,12 @@ def ask_next(s, ch, t=None, ack=""):
         return ch, s
     if st == "done":
         if pack_of(b) == "client" and not any(v.get("kind") == "render" for v in s["visuals"]):
-            ch.text(((ack.strip() + " ") if ack.strip() else "") + "Say \"make the visual\" whenever you want it.")
+            if not b.get("_done_hint"):       # once, not after every line (1 Dec 2026)
+                b["_done_hint"] = 1
+                save_session(s)
+                ch.text(((ack.strip() + " ") if ack.strip() else "") + "That's everything I need - I'll draw it whenever you want.")
+            elif ack.strip():
+                ch.text(ack.strip())
             return ch, s
         if pack_of(b) == "client":
             ch.text(((ack.strip() + " ") if ack.strip() else "") + "That's the client pack done. Say \"internal pack\" any time if "

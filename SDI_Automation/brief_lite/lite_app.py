@@ -5179,6 +5179,10 @@ def start_decision(lines, b=None, offered=False):
             return "ask"
         if i == 0 and offered and CONFIRM_YES.search(x) and not NOT_YET.search(x):
             return "ask"
+        # 1 Dec 2026: "please, fine, yeah, visual" straight after the offer - a yes and the picture word, said anywhere
+        if i == 0 and offered and re.search(r"\b(yes|yeah|yep|yup|please|go on|sure)\b", x or "", re.I) \
+                and re.search(r"\b(visual|render|picture|concept|draw|it)\b", x or "", re.I) and not NOT_YET.search(x or ""):
+            return "ask"
     return None
 
 
@@ -5547,10 +5551,19 @@ def update_voice_render_control(con, sid, text):
         con.execute("INSERT OR REPLACE INTO voice_render_control VALUES (?, 'held', ?)", (sid, uuid.uuid4().hex))
         return "held"
     row = con.execute("SELECT state FROM voice_render_control WHERE session=?", (sid,)).fetchone()
+    # 1 Dec 2026 (James's test): Sid asked "Shall I make the visual now?", James said "yeah, visual", then asked about the
+    # estimate - and by the time the voice tried to draw, the newest line was no longer the yes, so it was refused and
+    # Sid told him to say "make the visual" plainly. A yes to the offer is the go-ahead the moment it is said.
+    last = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC LIMIT 1",
+                       (sid,)).fetchone()
+    offered = bool(last and OFFERED_VISUAL.search(last[0] or ""))
+    decision = start_decision([text], offered=offered)
     if not row:
+        if decision == "ask":
+            con.execute("INSERT OR REPLACE INTO voice_render_control VALUES (?, 'ready', ?)", (sid, uuid.uuid4().hex))
+            return "ready"
         return ""
     state = row[0]
-    decision = start_decision([text])
     resume = VOICE_RESUME.fullmatch(text)
     # A retry of the same "go ahead" cannot authorise a second start.
     if (state == "held" and resume) or (state in ("held", "used") and decision == "ask" and not resume):
@@ -5666,8 +5679,8 @@ def api_rt_tool():
         last_ = _last_am_line(s["id"])
         return jsonify({"slow": False, "output": _said(json.dumps({"error": (
                 f"Not drawn: the AM hasn't asked for a visual (their last words: \"{last_[:80]}\"). Never start one "
-                "yourself. Carry on with the brief; draw only when they ask ('make the visual', 'crack on', 'show me "
-                "it'), or say yes when you offer once the questions run out.")}))})
+                "yourself. Carry on with the brief. Any clear yes or ask, in their own words, is enough - never tell the AM "
+                "which words to say. If you're unsure they meant now, ask once: 'Shall I draw it now?'")}))})
     if js.get("name") == "ai_estimate":
         import ai_estimate as ae_
         e, why = ai_estimate_for(s)

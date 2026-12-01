@@ -160,12 +160,26 @@ def quick(brief, quotes, ask, brief_qty=None, today=None):
                      "date": base.get("date"), "today": base["today"]},
             "adjustments": adj, "unit_gbp": unit, "prices": prices, "confidence": conf,
             "assumptions": [str(x)[:160] for x in (got.get("assumptions") or [])][:5],
-            "band": {"low": band["low"], "high": band["high"], "n": len(band["basis"])}}
+            "band": {"low": band["low"], "high": band["high"], "n": len(band["basis"])}, "brief_qty": brief_qty}
 
 
 def say_quick(q):
-    at = next((p for p in q["prices"] if p["qty"] == q["base"]["qty"]), q["prices"][0])
-    return (f"Past jobs estimate - internal, not for the client: a cost to make of about £{at['unit_gbp']:,.0f} a unit at {at['qty']}, from SDI's "
-            f"{q['base']['job']} (£{q['base']['quoted']:,.0f} a unit) adjusted for {len(q['adjustments'])} difference"
-            f"{'s' if len(q['adjustments']) != 1 else ''}. Cost before margin, not a selling price. Confidence: {q['confidence'].split(' - ')[0]}. For the engine's "
-            "line-by-line breakdown, ask for an AI estimate.")
+    """1 Dec 2026 (James's test: "about £516 a unit at 10, from SDI's 8358 (£477 a unit) adjusted for 0 differences"):
+    the quantity is the brief's when it has one, else the past job's - and then it says so and asks; the past job is named;
+    'adjusted for 0 differences' is said as what it is - the old quote brought to today's money."""
+    want = q.get("brief_qty")
+    at = (next((p for p in q["prices"] if want and p["qty"] == want), None)
+          or next((p for p in q["prices"] if p["qty"] == q["base"]["qty"]), q["prices"][0]))
+    base = q["base"]
+    name = str(base.get("name") or "").strip()
+    job = f"{base['job']}" + (f" ({name[:60]})" if name else "")
+    adj = q.get("adjustments") or []
+    how = (f"adjusted for {len(adj)} difference{'s' if len(adj) != 1 else ''} (biggest: "
+           f"{max(adj, key=lambda x: abs(x['gbp']))['what'][:50]})" if adj else
+           "brought to today's money - I couldn't see anything to adjust for")
+    qty_note = "" if want else (f" That's at {at['qty']}, the past job's quantity - how many do they need? "
+                                "It changes the price a unit.")
+    return (f"Past jobs estimate - internal, not for the client: a cost to make of about £{at['unit_gbp']:,.0f} a unit at "
+            f"{at['qty']}, from SDI's job {job}, quoted at £{base['quoted']:,.0f} a unit, {how}. Cost before margin, not a "
+            f"selling price. Confidence: {q['confidence'].split(' - ')[0]}.{qty_note} For the engine's line-by-line "
+            "breakdown, ask for an AI estimate.")

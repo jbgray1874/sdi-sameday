@@ -76,8 +76,9 @@ NOW_DO = {   # 4 Nov 2026: tightened with VOICE_RULES - each says only what this
                "change it? Wait for a clear answer, record any change, then make_concepts.",
     # 20 Nov 2026 (Matt): they asked for it - draw it, no more questions first
     "render": "They've asked for the visual: make_concepts now, with the design_route they gave.",
-    "offer": "The questions have run out. Ask once: 'Shall I make the visual now?' Only a clear yes -> make_concepts. "
-             "'Not yet' or anything else: record it and carry on; never ask again - they'll say when.",
+    "offer": "The questions have run out. Ask once: 'Shall I make the visual now?' Any yes, in their words ('yeah', "
+             "'go on', 'yes please, the visual') -> make_concepts. 'Not yet' or more detail: record it and carry on; "
+             "never ask again and never tell them which words to say - they'll say when.",
     # 4 Nov 2026: stage() returns "ga" for a GA-only brief, and there was no hint for it - NOW_DO["ga"] raised
     # KeyError in every tool result, so a voice call asking for only the GA broke at its next tool call
     "ga": "They want only the technical GA: call make_concepts with output 'GA only' - it's drawn from the brief's size "
@@ -284,7 +285,7 @@ the SDI internal brief PDF - in a call that feels like talking to a sharp collea
    studio or full brief, Andy's template), named at any point, means set_pack internal, or both.
 2. The brief. next_questions one at a time (Andy's template), however long it takes.
 3. Render - ONLY when the AM asks ("make the visual", "crack on", "show me it"). Never start one, a GA or a pack
-   yourself, however much you know. When the questions run out, offer once: "Shall I make the visual now?" They
+   yourself. When the questions run out, offer once: "Shall I make the visual now?" Any yes counts. They
    can ask at any point, after five questions or thirty: then one question - a past SDI job or file, or something
    new? - and make_concepts. Gaps are assumed and marked.
 4. Review. When it's on screen, once: "Any changes, or shall I finalise this one and make its GA and the client pack?"

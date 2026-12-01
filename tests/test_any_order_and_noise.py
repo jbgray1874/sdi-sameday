@@ -4894,6 +4894,82 @@ class RecoveryAfterARestartTests(VoiceRenderHoldTests):
         self.assertEqual(L._session_by_id(self.sid)["brief"].get("client"), "Tesco")   # the brief survived
 
 
+class JamesTestOnTheFirstOfDecemberTests(VoiceRenderHoldTests):
+    """1 Dec 2026, James's own phone test (M&S, 6 ft x 2 ft x 18 in, "by the counter"): he said yes to the visual three
+    times and was told to say "make the visual" plainly; Sid kept offering; "by the counter" became counter-top; and the
+    estimate said "adjusted for 0 differences" at a quantity nobody gave."""
+
+    def setUp(self):
+        super().setUp()
+        self.session = L._session_by_id(self.sid)
+        self.session["brief"].pop("_render_asked", None)
+        self.session["brief"].update(_render_q_done=1, colours_graphics="M&S logo, standard colours", lighting="LED")
+        L.save_session(self.session)
+        for line in ("Hello", "It's a test for M&S", "six foot high", "MDF", "sandwiches and wraps"):
+            L.log_msg(self.sid, "in", line)             # the setUp's "Make the visual" is out of the five-line look-back
+
+    def test_a_yes_to_the_offer_still_counts_after_he_carries_on(self):
+        self.line("Freestanding display it is. Shall I make the visual now?", role="assistant")
+        self.line("Yeah, visual, but the heck is it?")
+        self.line("The estimate is part of the pack.")
+        self.line("Past jobs estimate - internal, not for the client: about 516 a unit.", role="assistant")
+        out = self.tool()
+        self.assertNotIn("error", out)
+        self.assertEqual(len(self.starts), 1)
+        self.assertIn("already been used", self.tool()["note"])         # and only once
+        self.assertEqual(len(self.starts), 1)
+
+    def test_a_mumbled_yes_with_the_picture_word_counts_after_the_offer(self):
+        self.line("Shall I make the visual now?", role="assistant")
+        self.line("Please sign this please fine, yeah, visual, are you going to do an estimate as well?")
+        self.tool()
+        self.assertEqual(len(self.starts), 1)
+
+    def test_without_an_offer_a_yeah_is_not_a_go_ahead(self):
+        self.line("Does it need lighting?", role="assistant")
+        self.line("Yeah, LED please")
+        out = self.tool()
+        self.assertIn("never tell the AM which words to say", out.get("error", ""), out)
+        self.assertEqual(self.starts, [])
+
+    def test_not_yet_after_the_offer_holds(self):
+        self.line("Shall I make the visual now?", role="assistant")
+        self.line("Yeah, not yet, I've got more")
+        self.tool()
+        self.assertEqual(self.starts, [])
+
+    def test_the_offer_is_made_once_then_details_are_just_taken(self):
+        import convo_parts as cp
+        ch = L.Channel(self.sid)
+        cp.ask_offer({"id": self.sid, "brief": {"_offer_asked": 1}}, ch, "Plinth with levelling feet noted.")
+        said = " ".join(m.get("text", "") for m in ch.out)
+        self.assertIn("Plinth with levelling feet noted.", said)
+        self.assertNotIn("make the visual", said.lower())
+
+    def test_by_the_counter_is_not_a_counter_unit(self):
+        import convo_parts as cp
+        b = {"unit_type": "freestanding display", "placement": "by the counter", "size": "1829 x 610 x 457 mm"}
+        self.assertFalse(cp.counter_unit(b))
+        self.assertFalse(cp.counter_unit({"unit_type": "display", "placement": "next to the till"}))
+        self.assertTrue(cp.counter_unit({"unit_type": "display", "placement": "on the counter", "size": "400 x 300 x 200"}))
+        self.assertTrue(cp.counter_unit({"unit_type": "counter top display unit"}))
+        self.assertFalse(cp.counter_unit({"unit_type": "CDU", "size": "1800 x 600 x 400"}))      # 1.8 m is no CDU
+
+    def test_the_estimate_names_its_job_and_asks_the_quantity(self):
+        import ballpark
+        q = {"base": {"job": "8358", "name": "Food to go stand", "quoted": 477.0, "qty": 10, "today": 516.0},
+             "adjustments": [], "prices": [{"qty": 1, "unit_gbp": 680.0}, {"qty": 10, "unit_gbp": 516.0}],
+             "confidence": "low - the past job as it was, nothing adjusted", "brief_qty": None}
+        line = ballpark.say_quick(q)
+        self.assertNotIn("0 differences", line)
+        self.assertIn("8358 (Food to go stand)", line)
+        self.assertIn("brought to today's money", line)
+        self.assertIn("how many do they need", line)
+        q.update(brief_qty=1)
+        self.assertIn("£680 a unit at 1,", ballpark.say_quick(q))
+        self.assertNotIn("how many do they need", ballpark.say_quick(q))
+
+
 class ReplayRealConversationsTests(NothingIsDrawnUntilTheAMAsksTests):
     """29 Nov 2026 (proposal 1): real conversations from the chat logs, replayed against every change. Each step is
     (what the AM typed, what the model read from it, the model's intent); the checks are what must be true at the end -
