@@ -435,7 +435,7 @@ def header_footer(c, doc, title, total=8):
     c.setLineWidth(2)
     c.line(18*mm, A4[1]-19*mm, A4[0]-18*mm, A4[1]-19*mm)
     c.drawString(18*mm, 10*mm, "we.are.sdi | INTERNAL | Concept and planning information - not a quotation")
-    c.drawRightString(A4[0]-18*mm, 10*mm, f"{doc.page} / {total}")
+    c.drawRightString(A4[0]-18*mm, 10*mm, f"{doc.page} / {total}" if total else str(doc.page))
     c.restoreState()
 
 
@@ -562,6 +562,10 @@ def client_sheet(session, visuals, out_dir, estimate=None, markup_pct=None, stor
     render = renders[0] if renders else selected["GA"]
     ga = selected.get("GA")
     lab = str(render.get("label") or "A")
+    if ga and render.get("kind") == "render":
+        labels = {v.get("label") or "A" for v in session.get("visuals", []) if v.get("kind") == "render"}
+        if ga.get("from_option") != lab and (ga.get("from_option") or len(labels) > 1):
+            ga = None
     views = [(v["path"], re.sub(r"^[A-Z]\s+", "", str(v.get("label") or "View")))
              for v in session.get("visuals", []) if v.get("kind") == "view" and str(v.get("from_option")) == lab
              and os.path.isfile(v.get("path", "")) and os.path.normcase(os.path.abspath(v["path"])) not in forbidden][-4:]
@@ -584,7 +588,7 @@ def _section(brief, fields, sections, numbers):
 
 def _table(headers, rows, widths):
     return Table([[_p(h, SMALL) for h in headers]] + [[_p(v, SMALL, 350) for v in row] for row in rows],
-                 colWidths=[v*mm for v in widths], style=TableStyle([
+                 colWidths=[v*mm for v in widths], repeatRows=1, style=TableStyle([
                      ("BACKGROUND",(0,0),(-1,0),SOFT),("GRID",(0,0),(-1,-1),0.3,LINE),
                      ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),5),
                      ("BOTTOMPADDING",(0,0),(-1,-1),5)]))
@@ -631,15 +635,20 @@ def estimate_story(est):
             story.append(_p("Costed " + str(len(d["runs"])) + " times at once, the middle one kept: "
                             + ", ".join(gbp(v) for v in d["runs"]) + " a unit.", SMALL))
     if kind == "quick":
+        import ballpark
         base = d.get("base") or {}
+        historic_qty = base.get("quoted_qty", base.get("qty") if base.get("qty") != 1 else None)
+        qty_label = f"at {historic_qty}" if historic_qty else "(historic quantity unknown; volume calculation assumes one)"
+        year = ballpark._year(base.get("date"))
+        dating = f" ({year}), brought to today at 4% a year" if year else ", date unknown, no inflation adjustment"
         story += [_p("How it was worked out", H2),
-                  _p(f"Started from SDI's {base.get('job')} {base.get('name', '')}: {gbp(base.get('quoted') or 0)} a unit at "
-                     f"{base.get('qty')} ({str(base.get('date') or '')[:4]}), brought to today at 4% a year = "
-                     f"{gbp(base.get('today') or 0)} a unit. Then adjusted for what's different about this design:", P)]
+                  _p(f"Started from SDI's {base.get('job')} {base.get('name', '')}: {gbp(base.get('quoted') or 0)} a unit "
+                     f"{qty_label}{dating} = "
+                     f"{gbp(base.get('today') or 0)} a unit. {ballpark.pricing_basis(d)}", P)]
         adj = d.get("adjustments") or []
         story.append(_table(["Difference", "Per unit", "Why"], [[a.get("what", ""), ("+" if float(a.get("gbp") or 0) >= 0 else "")
                                                                  + gbp(a.get("gbp") or 0), a.get("why", "")] for a in adj],
-                            [58, 26, 90]) if adj else _p("No adjustments - the past job as it was.", P))
+                            [58, 26, 90]) if adj else _p(ballpark.adjustment_summary(d), P))
         band = d.get("band") or {}
         if band:
             story.append(_p(f"Past jobs in range: GBP{band.get('low'):,} - GBP{band.get('high'):,} a unit "
@@ -675,12 +684,13 @@ def estimate_story(est):
             story.append(_p(str(r["caution"])[:400], SMALL))
     chk = est.get("check") or {}
     if chk.get("prices") and kind != "quick":
+        import ballpark
         cp = chk["prices"]
         at = next((p for p in cp if p["qty"] == (prices or [{}])[-1].get("qty")), cp[-1])
         base = chk.get("base") or {}
         story += [_p("Cross-check from SDI's past jobs", H2),
                   _p(f"{gbp(at['unit_gbp'])} a unit at {int(at['qty']):,}, from SDI's {base.get('job')} "
-                     f"{base.get('name', '')} adjusted for this design. A big gap between the two is worth a look.", P)]
+                     f"{base.get('name', '')}. {ballpark.adjustment_summary(chk).capitalize()}.", P)]
     if d.get("assumptions"):
         story += [_p("Assumed", H2)] + [_p(f"- {x}", SMALL) for x in d["assumptions"][:6]]
     if conf:
@@ -786,7 +796,7 @@ def build(session, fields, sections, out_dir, estimate=None):
         pick = brief.get("chosen_option")
         visual = (next((v for v in reversed(visuals) if v.get("kind")==kind and pick and
                         (v.get("label")==pick if kind=="render" else v.get("from_option")==pick)),None)
-                  or next((v for v in reversed(visuals) if v.get("kind")==kind),None))
+                  if pick else next((v for v in reversed(visuals) if v.get("kind")==kind),None))
         _flow(c,[_p(label,H2)],18*mm,(y+83)*mm,174*mm,10*mm)
         _photo(c,visual,18*mm,y*mm,174*mm,74*mm,"Not generated yet - request this view in the chat.")
     method = brief.get("method_of_manufacture") or "Not confirmed; studio to establish joinery / fabrication method"
@@ -880,7 +890,7 @@ def build(session, fields, sections, out_dir, estimate=None):
            "status":session.get("status") or "open","converted_to_job":session.get("converted_to_job"),
            "job_number":brief.get("job_number") or session.get("job_no"),"value_estimate":session.get("value_estimate"),"currency":"GBP"},
        "sage_mapping_status":"Field mapping requires confirmation against the target Sage CRM schema; this file has not been imported.",
-       "similar_jobs":[ref.get("job_no") for ref in refs],"historical_estimates":comparisons,
+       "similar_jobs":[ref.get("job_no") for ref in refs],"historical_estimates":comparisons,"estimate":estimate,
        "visuals":[v.get("path") for v in visuals],"unanswered_questions":missing,
        "assumptions":assumptions,"actions":actions}
     with open(path[:-4]+".json","w",encoding="utf-8") as output:

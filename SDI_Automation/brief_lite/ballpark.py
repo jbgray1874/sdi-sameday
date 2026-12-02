@@ -18,6 +18,7 @@ HOW IT'S WORKED OUT
 Confidence: high = 3+ quotes that agree within 25%; medium = 2, or 3+ that spread; low = 1.
 """
 import re
+import math
 import statistics
 from datetime import date
 
@@ -129,7 +130,7 @@ def quick(brief, quotes, ask, brief_qty=None, today=None):
         for k in ("materials", "processes"):
             if u.get(k):
                 extra.append(f"{k}: {' '.join(str(u[k]).split())[:300]}")
-        lines.append(f"- {u['job']} {u.get('name', '')}: £{u['today']:,.0f} a unit today at qty {u.get('qty') or 1}"
+        lines.append(f"- {u['job']} {u.get('name', '')}: £{u['today']:,.0f} a unit today at qty {u.get('qty') or 'unknown'}"
                      + (f" ({'; '.join(extra)})" if extra else ""))
     try:
         import json as _json
@@ -138,15 +139,21 @@ def quick(brief, quotes, ask, brief_qty=None, today=None):
         got = _json.loads(m.group(0)) if m else {}
     except Exception:                                                     # noqa: BLE001
         got = {}
+    if not (isinstance(got, dict) and str(got.get("base_job")) in by_job and isinstance(got.get("adjustments"), list)):
+        got = {}
     base = by_job.get(str(got.get("base_job") or "")) or band["basis"][0]
     adj = []
     for a in got.get("adjustments") or []:
+        if not isinstance(a, dict):
+            continue
         try:
             g = round(float(a.get("gbp")), 2)
         except (TypeError, ValueError):
             continue
-        if a.get("what"):
+        if a.get("what") and math.isfinite(g):
             adj.append({"what": str(a["what"])[:120], "gbp": g, "why": str(a.get("why") or "")[:200]})
+    if len(adj) != len(got.get("adjustments") or []):
+        got, adj = {}, []
     base_q = base.get("qty") or 1
     unit = round(base["today"] + sum(a["gbp"] for a in adj), 2)
     conf = "medium - one past job adjusted" if adj else "low - the past job as it was, nothing adjusted"
@@ -157,8 +164,9 @@ def quick(brief, quotes, ask, brief_qty=None, today=None):
     qtys = sorted({1, 10} | ({brief_qty} if brief_qty else set()) | {base_q})
     prices = [{"qty": q, "unit_gbp": round(max(0.0, unit) * (base_q / q) ** VOLUME, 2)} for q in qtys]
     return {"base": {"job": base["job"], "name": base.get("name", ""), "quoted": float(base["unit_cost"]), "qty": base_q,
+                     "quoted_qty": base.get("qty"), "why": base.get("why"),
                      "date": base.get("date"), "today": base["today"]},
-            "adjustments": adj, "unit_gbp": unit, "prices": prices, "confidence": conf,
+            "comparison_available": bool(got), "adjustments": adj, "unit_gbp": unit, "prices": prices, "confidence": conf,
             "assumptions": [str(x)[:160] for x in (got.get("assumptions") or [])][:5],
             "band": {"low": band["low"], "high": band["high"], "n": len(band["basis"])}, "brief_qty": brief_qty}
 
@@ -173,13 +181,37 @@ def say_quick(q):
     base = q["base"]
     name = str(base.get("name") or "").strip()
     job = f"{base['job']}" + (f" ({name[:60]})" if name else "")
-    adj = q.get("adjustments") or []
-    how = (f"adjusted for {len(adj)} difference{'s' if len(adj) != 1 else ''} (biggest: "
-           f"{max(adj, key=lambda x: abs(x['gbp']))['what'][:50]})" if adj else
-           "brought to today's money - I couldn't see anything to adjust for")
-    qty_note = "" if want else (f" That's at {at['qty']}, the past job's quantity - how many do they need? "
-                                "It changes the price a unit.")
+    how = adjustment_summary(q)
+    # Historical records from before quoted_qty was stored cannot distinguish a real 1 from the fallback.
+    known_qty = base.get("quoted_qty", base.get("qty") if base.get("qty") != 1 else None)
+    qty_note = ""
+    if not known_qty:
+        qty_note = " The historic quantity is unknown; the volume calculation assumes one unit as its starting point."
+    if not want:
+        qty_note += (f" That's the past job's quantity of {known_qty}; how many do they need?" if known_qty else
+                     " How many units do they need?")
+    basis = pricing_basis(q)
     return (f"Past jobs estimate - internal, not for the client: a cost to make of about £{at['unit_gbp']:,.0f} a unit at "
-            f"{at['qty']}, from SDI's job {job}, quoted at £{base['quoted']:,.0f} a unit, {how}. Cost before margin, not a "
-            f"selling price. Confidence: {q['confidence'].split(' - ')[0]}.{qty_note} For the engine's line-by-line "
+            f"{at['qty']}, from SDI's job {job}, quoted at £{base['quoted']:,.0f} a unit"
+            f"{', brought to today' if _year(base.get('date')) else ''}, {how}. {basis} Cost before margin, not a "
+            f"selling price. Confidence: {q['confidence'].split(' - ')[0]}.{qty_note} For a line-by-line "
             "breakdown, ask for an AI estimate.")
+
+def adjustment_summary(q):
+    adj = q.get("adjustments") or []
+    if adj:
+        largest = max(adj, key=lambda a: abs(a["gbp"]))
+        return f"adjusted for {len(adj)} difference{'s' if len(adj) != 1 else ''} (biggest: {largest['what'][:50]})"
+    available = q.get("comparison_available")
+    if available is False or "couldn't be worked out" in str(q.get("confidence", "")):
+        return "design comparison unavailable; no design adjustments applied"
+    if available is None:
+        return "no design adjustments recorded in this saved estimate"
+    return "comparison completed with no cost differences identified"
+
+
+def pricing_basis(q):
+    base = q["base"]
+    why = base.get("why") or "historic estimate with a unit cost"
+    refs = ", ".join(q.get("visual_jobs") or [])
+    return f"Pricing basis: {why}." + (f" Visual references for this brief: {refs}." if refs else "")

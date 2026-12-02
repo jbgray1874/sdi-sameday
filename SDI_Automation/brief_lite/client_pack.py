@@ -290,7 +290,7 @@ def dark_band(c, y, h, label, text, meta=""):
 # ── the unit's 3D model, drawn from three sides (when there are no rendered views) ────────────────────────────────
 def model_pictures(model, out_dir, stem, angles=None):
     """PNGs of the model3d boxes, shaded - by default from front-left, front-right and straight on; `angles` is a list of
-    (name, yaw degrees, pitch degrees): yaw 0 = straight on, -90 = the left side, 180 = the back; pitch 90 = from above.
+    (name, yaw degrees, pitch degrees): yaw 0 = straight on, 90 = the left side, 180 = the back; pitch 90 = from above.
     [] without PIL."""
     try:
         from PIL import Image, ImageDraw
@@ -300,7 +300,7 @@ def model_pictures(model, out_dir, stem, angles=None):
     if not parts:
         return []
     out = []
-    for name, yaw, pitch in (angles or (("left", -35, 22), ("right", 35, 22), ("front", 0, 8))):
+    for name, yaw, pitch in (angles or (("left", 35, 22), ("right", -35, 22), ("front", 0, 8))):
         a, e = math.radians(yaw), math.radians(pitch)
         hgt, wid, dep = model["size"]
 
@@ -333,7 +333,13 @@ def model_pictures(model, out_dir, stem, angles=None):
         ox = (size - (max(xs) - min(xs)) * sc) / 2 - min(xs) * sc
         oy = (size - (max(ys) - min(ys)) * sc) / 2 - min(ys) * sc
         base_y = oy + max(ys) * sc
-        dr.ellipse((size * 0.18, base_y - 16, size * 0.82, base_y + 24), fill=(226, 224, 216))      # its shadow
+        half = (max(xs) - min(xs)) * sc * 0.52
+        for i in range(16, 0, -1):
+            fade = i / 16
+            rx = half * (0.75 + 0.32 * fade)
+            ry = 5 + 14 * fade
+            tint = tuple(round(v - (1 - fade) * 30) for v in (244, 243, 238))
+            dr.ellipse((size / 2 - rx, base_y - ry, size / 2 + rx, base_y + ry), fill=tint)
         for _d, pts, col in sorted(faces, key=lambda f: f[0]):          # far parts first (model3d.draw_order)
             dr.polygon([(ox + px * sc, oy + py * sc) for px, py in pts], fill=col, outline=(60, 60, 58))
         path = os.path.join(out_dir, f"{stem}_model_{name}.png")
@@ -347,7 +353,7 @@ BASIS = {
     "lite": "Priced by SDI's estimating system part by part, from this concept and brief.",
     "ai": "Costed line by line - materials, manufacture, finish and packing - from this concept and brief, and checked "
           "against comparable SDI projects.",
-    "quick": "Based on comparable SDI projects, adjusted for this design.",
+    "quick": "Indicative budget based on historical SDI pricing. Final pricing depends on the specification and order quantity.",
     "agreed": "Costed line by line - materials, manufacture, finish and packing - from this concept and brief, and "
               "weighed against what comparable SDI projects cost.",
 }
@@ -384,7 +390,7 @@ def _yes(b, k):
 def build(path, session, render, ga=None, views=None, model=None, story=None, est=None, markup_pct=None,
           client_logo=None, sdi_logo=None, today=None, badge=None):
     """Write the pack to `path` -> (path, pages). render/ga: image paths; views: [(path, caption)] - one captioned
-    'In store' becomes the cover; story: the design director's direction for this option ({name, idea, build, products,
+    are shown in the gallery; the selected render is the cover; story: the design director's direction for this option ({name, idea, build, products,
     header, why}); est: the estimate chosen for this option (budget() turns it into the client's indicative price)."""
     today = today or date.today()
     badge = badge or os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand", "wearesdi_badge.png")
@@ -399,11 +405,9 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
     qty = clean(b.get("volume_qty"), session, True)
     st = story or {}
     views = [(p, cap) for p, cap in (views or []) if p and os.path.isfile(p)]
-    instore = next((p for p, cap in views if re.search(r"store", str(cap), re.I)), None)
-    hero = instore or render
+    hero = render
     angles = views[:4]
-    if len(angles) < 2 and model:
-        angles = model_pictures(model, os.path.dirname(path), os.path.splitext(os.path.basename(path))[0])
+    model_angles = model_pictures(model, os.path.dirname(path), os.path.splitext(os.path.basename(path))[0]) if model else []
     groups = spec_groups(b, session)
     bud = budget(est, markup_pct)
     meta = "  ·  ".join(x for x in (f"{today:%d %B %Y}", f"for {contact}" if contact else "",
@@ -412,6 +416,28 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
     pages = []
 
     def cover(c, n, total):
+        # A tall fixture can use the full page height alongside its title.
+        dims = _img_size(hero)
+        if dims and dims[0] <= dims[1]:
+            panel = W * 0.43
+            c.setFillColor(DARK)
+            c.rect(0, 0, panel, H, fill=1, stroke=0)
+            c.setFillColor(YELLOW)
+            c.rect(panel, 0, 1.6 * mm, H, fill=1, stroke=0)
+            if os.path.isfile(badge):
+                image(c, badge, M, H - M - 22 * mm, 22 * mm, 22 * mm)
+            has_logo = client_logo and os.path.isfile(client_logo)
+            inset = 26 * mm if has_logo else 0
+            image(c, hero, panel + 4 * mm, 5 * mm, W - panel - 8 * mm, H - 10 * mm - inset)
+            if has_logo:
+                image(c, client_logo, W - M - 48 * mm, H - 24 * mm, 48 * mm, 18 * mm, align="right")
+            eyebrow(c, M, H * 0.62, "Concept presentation", YELLOW, 8)
+            _flow(c, [_p(project or unit, TITLE), _p(f"for {client}", SUB)],
+                  M, H * 0.58, panel - 2 * M, H * 0.35)
+            _flow(c, [_p(v, META_D) for v in (size, f"Prepared for {contact}" if contact else "",
+                  f"SDI contact: {am}" if am else "", f"Reference {ref}" if ref else "", f"{today:%d %B %Y}") if v],
+                  M, H * 0.22, panel - 2 * M, H * 0.19)
+            return
         band_h = 58 * mm
         logos = os.path.isfile(badge) or (client_logo and os.path.isfile(client_logo))
         top_margin = M + 26 * mm if logos else M
@@ -457,7 +483,7 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
                          ("header", "Header and graphics"), ("why", "Why it works")):
             v = clean(st.get(key), session)
             if v:
-                items += [_p(lab.upper(), EYEBROW), _p(v, BODY), _p(" ", SMALL)]
+                items += [_p(lab.upper(), EYEBROW), _p(v, BIG if key == "idea" else BODY), _p(" ", SMALL)]
         need = clean(b.get("narrative"), session)
         if need:
             items += [_p("WHAT YOU ASKED FOR".upper(), EYEBROW), _p(need, BODY)]
@@ -466,60 +492,33 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
         _flow(c, items, rx, y0 + hgt, rw, hgt)
     pages.append(concept)
 
-    # how we got here - the portal's dark "how we read your enquiry" panel, from what this chat actually did
-    told = sum(len(rows) for _g, rows in groups)
-    files = len([f for f in (b.get("_files") or []) if f.get("kind") == "image"])
-    options = len({v.get("label") for v in session.get("visuals") or [] if v.get("kind") == "render" and v.get("label")})
-    if told:
-        def how(c, n, total):
+    review = []
+    for key, label, check in (
+            ("placement", "Position in store", "Check the footprint against the aisle and counter clearances."),
+            ("size", "Overall envelope", "Review the height, width and depth in the proposed location."),
+            ("products_held", "Merchandising", "Check how the intended products will sit on the display."),
+            ("materials", "Construction", "Confirm the material and surface finish before technical design."),
+            ("colours_graphics", "Graphics and identity", "Review logo placement against your approved artwork."),
+            ("lighting", "Lighting", "Confirm the lighting treatment for the intended position.")):
+        value = clean(b.get(key), session, keep_numbers=(key == "size"))
+        if value:
+            review.append((label, value, check))
+    if review:
+        def design_review(c, n, total):
             chrome(c, n, total, client, badge, client_logo)
-            c.setFillColor(DARK)
-            c.rect(0, 12 * mm + 2, W, H - 28 * mm - 12 * mm - 2, fill=1, stroke=0)
-            eyebrow(c, M, TOP - 2 * mm, f"{client}  ·  {unit}  ·  how we designed it", YELLOW, 8)
-            _flow(c, [_p("We listened to your brief the way a designer would.", H1_D),
-                      _p("Every detail from the briefing went into the design, the drawings and the budget - "
-                         "and nothing was guessed that you told us.", BODY_D)], M, TOP - 5 * mm, W - 2 * M, 22 * mm)
-            ty, th = TOP - 66 * mm, 36 * mm
-            tw = (W - 2 * M - 6 * mm) / 2
-
-            def tile(x, label, nums, fill, ink):
-                c.setFillColor(fill)
-                c.roundRect(x, ty, tw, th, 4, fill=1, stroke=0)
-                eyebrow(c, x + 5 * mm, ty + th - 7 * mm, label, ink if fill == YELLOW else YELLOW, 7)
-                cw = (tw - 10 * mm) / max(1, len(nums))
-                for i, (num, lab) in enumerate(nums):
-                    c.setFont(BOLD, 28)
-                    c.setFillColor(DARK if fill == YELLOW else colors.white)
-                    c.drawString(x + 5 * mm + i * cw, ty + 12 * mm, str(num))
-                    c.setFont(REG, 7.5)
-                    c.setFillColor(DARK if fill == YELLOW else colors.HexColor("#C9CAC6"))
-                    c.drawString(x + 5 * mm + i * cw, ty + 5.5 * mm, lab)
-            tile(M, "What you told us", [(told, "details captured"), (len(groups), "areas covered")]
-                 + ([(files, "pictures shared")] if files else []), colors.HexColor("#33352F"), colors.white)
-            tile(M + tw + 6 * mm, "What we produced",
-                 [(max(options, 1), "concepts explored"), (len(views) or len(angles), "views"),
-                  (1 if ga else 0, "drawing at size")] + ([("£", "budget")] if bud else []), YELLOW, DARK)
-            steps = [("01 · Listened", "Your brief, in your words",
-                      f"{told} details - the unit, its size, materials, products, placement and dates."),
-                     ("02 · Designed", st.get("name") or "One clear idea",
-                      clean(st.get("idea"), session) or "A design built around what the unit has to do."),
-                     ("03 · Drawn", f"At {size}" if size else "To size",
-                      "Rendered from every angle and drawn as a general arrangement with its dimensions."),
-                     ("04 · " + ("Costed" if bud else "Ready"), "An indicative budget" if bud else "Ready to develop",
-                      (bud["basis"] if bud else "Ready for technical design as soon as you approve it."))]
-            sw = (W - 2 * M - 3 * 5 * mm) / 4
-            sh = min(58 * mm, ty - 8 * mm - 20 * mm)
-            sy = ty - 8 * mm - sh
-            for i, (no, head, txt) in enumerate(steps):
-                x = M + i * (sw + 5 * mm)
-                c.setFillColor(colors.HexColor("#33352F"))
-                c.roundRect(x, sy, sw, sh, 4, fill=1, stroke=0)
-                c.setFillColor(YELLOW)
-                c.rect(x, sy + sh - 1.2 * mm, sw, 1.2 * mm, fill=1, stroke=0)
-                eyebrow(c, x + 4 * mm, sy + sh - 8 * mm, no, YELLOW, 7)
-                _flow(c, [_p(head, TILE_H), _p(" ", SMALL), _p(txt, BODY_D)], x + 4 * mm, sy + sh - 11 * mm,
-                      sw - 8 * mm, sh - 14 * mm)
-        pages.append(how)
+            dark_band(c, H - 58 * mm, 30 * mm, "Concept review", "Design details to confirm", project or unit)
+            top, bottom, gap = H - 66 * mm, 20 * mm, 5 * mm
+            columns = min(len(review), 3)
+            rows = math.ceil(len(review) / columns)
+            width = (W - 2 * M - (columns - 1) * gap) / columns
+            height = (top - bottom - (rows - 1) * gap) / rows
+            for i, (label, value, check) in enumerate(review):
+                x = M + (i % columns) * (width + gap)
+                y = top - (i // columns + 1) * height - (i // columns) * gap
+                card(c, x, y, width, height)
+                eyebrow(c, x + 5 * mm, y + height - 10 * mm, label)
+                _flow(c, [_p(value, BIG), _p(" ", SMALL), _p(check, BODY)], x + 5 * mm, y + height - 16 * mm, width - 10 * mm, height - 21 * mm)
+        pages.append(design_review)
 
     if groups:
         def spec(c, n, total):
@@ -542,24 +541,30 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
                     _flow(c, col_items[i], M + i * (gw + 9 * mm), TOP - 22 * mm, gw, TOP - 22 * mm - 18 * mm)
         pages.append(spec)
 
-    if angles:
+    def gallery(images, scale):
         def every_angle(c, n, total):
             chrome(c, n, total, client, badge, client_logo)
-            heading(c, "Every angle", "The design from every side" if views else
-                    "The unit at its briefed size, from three sides")
-            k = len(angles)
+            heading(c, "Every angle", "Selected concept views" if not scale else
+                    "Scale model at the briefed dimensions",
+                    "Block geometry for reviewing proportions and shelf positions." if scale else "")
+            k = len(images)
             cols, rows_ = (2, 2) if k == 4 else (k, 1)
             gap = 5 * mm
             cw = (W - 2 * M - (cols - 1) * gap) / cols
             top, bottom = TOP - 22 * mm, 17 * mm
             chh = (top - bottom - (rows_ - 1) * gap) / rows_
-            for i, (p, cap) in enumerate(angles):
+            for i, (p, cap) in enumerate(images):
                 x = M + (i % cols) * (cw + gap)
                 y = top - (i // cols + 1) * chh - (i // cols) * gap
                 card(c, x, y, cw, chh)
-                image(c, p, x, y + 6 * mm, cw, chh - 6 * mm, pad=2.5 * mm, cover=bool(views))
+                image(c, p, x, y + 6 * mm, cw, chh - 6 * mm, pad=2.5 * mm, cover=False)
                 eyebrow(c, x + 4 * mm, y + 2.4 * mm, str(cap), MUTE, 6.8)
-        pages.append(every_angle)
+        return every_angle
+
+    if angles:
+        pages.append(gallery(angles, False))
+    if model_angles:
+        pages.append(gallery(model_angles, True))
 
     if ga and os.path.isfile(ga):
         def sizes(c, n, total):

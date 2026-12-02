@@ -1239,7 +1239,7 @@ function vnAttach(d){if(!vnQueue.length)return;const text=vnPlain(vnQueue.join("
  if(vnPlaying&&!vnPlaying.paused){const prev=vnPlaying;const old=prev.onended;prev.addEventListener("ended",go,{once:true});v.setSrc(u);v.audio.pause()}else go()}
 // 21 Nov 2026 (James): four characters - Sid, Beth, Ray, Isla - picked on the left, kept on this device. Each chat uses
 // the one picked when it was sent; a call started now uses it (a call already going keeps its voice).
-const CHARS={sid:{name:"Sid",he:"he",tagline:"Sharp, quick, UK designer",colour:"#F6D946"},
+const CHARS={sid:{name:"Sid",he:"he",tagline:"Warm, practical UK designer",colour:"#F6D946"},
  beth:{name:"Beth",he:"she",tagline:"Polished, polite and persuasive",colour:"#E1E1D5"},
  ray:{name:"Ray",he:"he",tagline:"Friendly, down-to-earth Brummie",colour:"#282928"},
  isla:{name:"Isla",he:"she",tagline:"Calm, clear and Scottish",colour:"#71716B"}};
@@ -1331,11 +1331,14 @@ function agCard(g,label,ai,quick){if(!g)return null;const gbp=v=>"£"+Math.round
   <div class="bpf">Cost before margin. The client pack shows this with the margin built in, rounded; the workings stay on SDI's pricing sheet.</div></div>`)}
 function qeCard(q){if(!q||!q.base)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");const sg=v=>(v<0?"−":"+")+gbp(Math.abs(v));
  const conf=String(q.confidence||"").split(" - ")[0],b=q.base;
+ const historicQty="quoted_qty" in b?b.quoted_qty:(b.qty===1?null:b.qty);
  return block(`<div class="card bp qe"><div class="ch"><span class="ico">⚡</span><b>Past jobs estimate - internal, not for the client</b></div><div class="bpw"><b>Cost to make per unit, before margin - not a selling price.</b> From the unit cost on SDI's past estimate sheets.</div>
-  <table class="qet"><tr><td>Start: SDI's <b>${esc(b.job)}</b> ${esc(b.name||"")} - ${gbp(b.quoted)} a unit at ${esc(b.qty)}${b.date?" ("+esc(String(b.date).slice(0,4))+")":""}, today</td><td>${gbp(b.today)}</td></tr>
+  <table class="qet"><tr><td>Start: SDI's <b>${esc(b.job)}</b> ${esc(b.name||"")} - ${gbp(b.quoted)} a unit ${historicQty?"at "+esc(historicQty):"(historic quantity unknown)"}${b.date?" ("+esc(String(b.date).slice(0,4))+")":""}, today</td><td>${gbp(b.today)}</td></tr>
   ${(q.adjustments||[]).map(a=>`<tr><td>${esc(a.what)}${a.why?`<small>${esc(a.why)}</small>`:""}</td><td>${sg(a.gbp)}</td></tr>`).join("")}
-  <tr class="qtot"><td>Per unit at ${esc(b.qty)}</td><td>${gbp(q.unit_gbp)}</td></tr></table>
+  <tr class="qtot"><td>Per unit at ${esc(b.qty)}${historicQty?"":" (assumed calculation quantity)"}</td><td>${gbp(q.unit_gbp)}</td></tr></table>
   <div class="bpn" style="font-size:15px">${(q.prices||[]).map(p=>`<span>${gbp(p.unit_gbp)} at ${esc(p.qty)}</span>`).join(" · ")}<i class="bpc bpc-${esc(conf)}">${esc(conf)} confidence</i></div>
+  ${q.pricing_basis?`<div class="bpw">${esc(q.pricing_basis)}</div>`:""}
+  ${q.adjustment_summary?`<div class="bpw">${esc(q.adjustment_summary)}</div>`:""}
   ${(q.assumptions||[]).length?`<div class="bpw">Assumed: ${q.assumptions.map(esc).join("; ")}</div>`:""}
   <div class="bpf">Past jobs in range: ${gbp(q.band.low)}-${gbp(q.band.high)} (${esc(q.band.n)} quote${q.band.n==1?"":"s"}). More detail: <button class="vo-link" type="button" data-say="AI estimate">AI estimate</button> (about a minute) <span class="runner-detail">&middot; <button class="vo-link" type="button" data-say="Estimate Lite">Estimate Lite</button> (the estimating engine, 5-15 minutes).</span></div></div>`)}
 function bpCard(bp){if(!bp)return null;const gbp=v=>"£"+Math.round(+v).toLocaleString("en-GB");
@@ -1404,6 +1407,14 @@ function modelPainter(cv,m){const ctx=cv.getContext("2d"),faces=m3dFaces(m),S=Ma
   const list=[];for(const f of faces){const n=m3dRot(f.n,yaw,pitch);if(n[2]<=0.0001)continue;const pr=f.p.map(q=>m3dRot(q,yaw,pitch));
    list.push({pr,n,c:f.c,z:rank.get(f.box),fz:pr.reduce((a,q)=>a+q[2],0)/4})}
   list.sort((a,b)=>(a.z-b.z)||(a.fz-b.fz));   // whole parts far to near: one part's faces never show through another
+  // Anchor the model to its footprint in the viewer and the exported turntable.
+  const foot=m3dRot([0,-m.size[0]/2,0],yaw,pitch);
+  const rx=Math.max(1,(Math.abs(cy)*m.size[1]+Math.abs(sy)*m.size[2])*sc*.55);
+  const ry=Math.max(2,Math.abs(sp)*(Math.abs(sy)*m.size[1]+Math.abs(cy)*m.size[2])*sc*.44);
+  ctx.save();ctx.translate(w/2,h/2-foot[1]*sc);ctx.scale(rx,ry);
+  const shadow=ctx.createRadialGradient(0,0,0,0,0,1);
+  shadow.addColorStop(0,"rgba(38,39,34,.19)");shadow.addColorStop(1,"rgba(38,39,34,0)");
+  ctx.fillStyle=shadow;ctx.fillRect(-1,-1,2,2);ctx.restore();
   for(const f of list){const k=0.6+0.5*Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]);ctx.beginPath();
    f.pr.forEach((q,i)=>{const X=w/2+q[0]*sc,Y=h/2-q[1]*sc;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
    ctx.fillStyle=shade(f.c,k);ctx.fill();ctx.strokeStyle="rgba(0,0,0,.28)";ctx.lineWidth=1;ctx.stroke()}}
@@ -1420,7 +1431,8 @@ function m3dRun(cv,m){if(!cv||!m)return;
  cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));paint(yaw,pitch)});
  cv.addEventListener("pointerup",()=>{drag=null});cv.addEventListener("pointercancel",()=>{drag=null});
  cv.addEventListener("dblclick",()=>{yaw=-0.6;pitch=0.3;last=0;paint(yaw,pitch);auto=!matchMedia("(prefers-reduced-motion: reduce)").matches;if(auto&&!frame)frame=requestAnimationFrame(tick)});
- paint(yaw,pitch);if(auto)frame=requestAnimationFrame(tick)
+ paint(yaw,pitch);if(auto)frame=requestAnimationFrame(tick);
+ return angle=>{auto=false;yaw=angle;pitch=0.12;paint(yaw,pitch)}
 }
 function exportTurntable(button,model,label){
  const chat=sid;
@@ -1434,7 +1446,7 @@ function exportTurntable(button,model,label){
   button.disabled=false;button.textContent="🎬 Record turntable (block model, 6 s)";
  }
  try{
-  const mimeType=["video/mp4","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+  const mimeType=["video/mp4;codecs=avc1","video/mp4","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
   paint(-0.6,0.3);stream=canvas.captureStream(30);rec=new MediaRecorder(stream,{mimeType});
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onerror=()=>{failed=true;cleanup();toast("Turntable recording failed. Please try again.")};
@@ -1894,11 +1906,11 @@ const MAYBE_DONE=/\b(we'?re (done|finished)|that'?s (all|it|everything)|all done
 function hangsUp(tx){return BYE.test(tx)&&tx.split(/\s+/).length<=8&&!/\b(info|information|details|have|got|know|brief|pack|pdf|build|make|generate|render|document|questions?)\b/i.test(tx)}
 function saidBye(said){said=said||"";return /\b(good ?bye|bye|take care|speak soon|talk soon)\b/i.test(said)&&!/\?/.test(said)}
 function dropLog(tx,why){try{fetch("/api/rt/drop",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,why,text:String(tx||"").slice(0,300),noisy:!!(rt&&rt.noisy),peak:rt&&rt.peak})})}catch(e){}}
-function postVoiceLine(text){
+function postVoiceLine(text,itemId,role="user"){
  const call=rt,session=sid;
  // 29 Nov 2026: in order, one after another - but one line that fails to save never stops the lines after it being saved
  call.transcriptLog=(call.transcriptLog||Promise.resolve()).catch(()=>{}).then(async()=>{
-  const response=await fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session,role:"user",text})});
+  const response=await fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session,role,text,item_id:itemId})});
   if(!response.ok)throw Error("Voice transcript was not saved");
   return response.json();
  });
@@ -1907,7 +1919,17 @@ function postVoiceLine(text){
   throw error;
  });
 }
+function scheduleVoiceReply(call,phrase){
+ if(rt!==call||call.inTurn||call.phrase!==phrase)return;
+ clearTimeout(call.replyT);call.replyPending=true;
+ call.replyT=setTimeout(()=>{
+  if(rt!==call||call.phrase!==phrase)return;
+  call.replyPending=false;if(call.inTurn)return;
+  if(call.inResp)call.pendingCreate=true;else rtSay({type:"response.create"})
+ },1650)
+}
 async function rtHeard(tx,itemId){
+ const heardOn=rt,phrase=rt&&rt.phrase;
  // 21 Nov 2026 (James: "can we switch to Ray?" - "I can't switch to Ray"): the call ends and starts again with them
  {const m=/\b(switch|swap|change|go|hand( me)? over|put me through)( me)?( back| over)? to (sid|beth|ray|isla)\b|\b(can i|let me|i'?d like to|i want to) (talk|speak) to (sid|beth|ray|isla)\b/i.exec(String(tx||""));
   const who=m&&(m[6]||m[9]);if(rt&&who&&CHARS[who.toLowerCase()]&&who.toLowerCase()!==CH.key){if(itemId)rtSay({type:"conversation.item.delete",item_id:itemId});
@@ -1933,26 +1955,26 @@ async function rtHeard(tx,itemId){
    rtSay({type:"conversation.item.create",item:{type:"message",role:"user",content:[{type:"input_text",text:"[Showroom: that was very faint - probably someone in the background, heard as: \""+tx.slice(0,120)+"\". Do NOT treat it as the AM's answer or note anything from it. Ask the AM in a few words to say it again.]"}]}});
    rtSay({type:"response.create"})}return}
  voCap(tx,"you");
- if(/^\W*(please\s+)?(stop|cancel|hold on)(\s+(it|this|that|the (render|drawing|pack|ga)|now|please|making it))*\W*$/i.test(tx)){if(stopAll()){if(sid)postVoiceLine(tx).catch(()=>{});return}}
+ if(/^\W*(please\s+)?(stop|cancel|hold on)(\s+(it|this|that|the (render|drawing|pack|ga)|now|please|making it))*\W*$/i.test(tx)){if(stopAll()){if(sid)postVoiceLine(tx,itemId).catch(()=>{});return}}
  // 2 Nov 2026: "show me the client pack / GA / render / brief" -> scroll to what is already made
  {const m=/\b(show|see|open|where)\b.*\b(client pack|client sheet|pack|pdf|brief pdf|brief|document|doc|ga|render|drawing)\b/i.exec(tx);if(m&&!/\b(past|previous|before|history)\b/i.test(tx)){const k=m[2].toLowerCase();const els=[...log.querySelectorAll(k==="render"?".opt":/ga|drawing/.test(k)?".card.ga":".doc")].filter(e=>/pdf|pack|sheet|ga/i.test(k)?/pdf|pack|sheet|GA/i.test(e.textContent):true);const el=els[els.length-1];if(el){LS.showing=true;LS.past=true;lsBlur(false);el.scrollIntoView({behavior:"smooth",block:"center"});el.classList.add("spot");setTimeout(()=>el.classList.remove("spot"),4000)}}}
  // 11 Nov 2026: "that's all the information I have" / "that's all, build it" is about the brief, not a goodbye - it goes
  // to the voice, which asks "are you sure that's everything?" before building. Only a goodbye ends the call.
  rt.maybeDone=MAYBE_DONE.test(tx);
  if(hangsUp(tx)){rt.closing=true;
-  if(sid)postVoiceLine(tx).catch(()=>{});
+  if(sid)postVoiceLine(tx,itemId).catch(()=>{});
   rtSay({type:"conversation.item.create",item:{type:"message",role:"user",content:[{type:"input_text",text:"[Showroom: the AM is finishing. Say one short, warm goodbye line (everything is saved in the chat) - nothing else, no question.]"}]}});
   rtSay({type:"response.create"});return}
  // answer fast: don't wait for the server longer than ~0.35s; if it starts a render later, it's still shown and announced
- let j={},late=false;const lp=sid?postVoiceLine(tx).catch(()=>({})):Promise.resolve({});rtContext(3500);
+ let j={},late=false;const lp=sid?postVoiceLine(tx,itemId).catch(()=>({})):Promise.resolve({});rtContext(3500);
  j=await Promise.race([lp,new Promise(r=>setTimeout(()=>{late=true;r({})},350))]);
  if(j.ignored)return;
  if(j.turn){const what=j.kind==="show_ref"?"putting that past job's drawing / pictures on screen now - when it's there, ask if that's the one to follow":j.kind==="show_past"?"putting SDI's past work for this client on screen now":"making the concept render now (anything it has to assume is marked)";
   rtSay({type:"conversation.item.create",item:{type:"message",role:"user",content:[{type:"input_text",text:"[Showroom: I'm "+what+". Do NOT call that tool yourself - tell the AM in one short sentence and carry on.]"}]}})}
  // 28 Oct 2026: two lines heard back to back ("Tesco blue", then noise) made it ask two questions in a row - one reply at a time
- // 3 Nov 2026 (Muhammad): a pause to think isn't the end - wait 1.2 s; if they carry on, this reply is dropped and
+ // 3 Nov 2026 (Muhammad): a pause to think isn't the end - wait 1.65 s; if they carry on, this reply is dropped and
  // the next one answers everything they said
- clearTimeout(rt.replyT);rt.replyPending=true;rt.replyT=setTimeout(()=>{if(!rt)return;rt.replyPending=false;if(rt.inTurn)return;if(rt.inResp)rt.pendingCreate=true;else rtSay({type:"response.create"})},1200);
+ scheduleVoiceReply(heardOn,phrase);
  if(late&&!j.turn)j=await lp;
  setTimeout(async()=>{const r=await fetch("/api/session/"+sid).then(r=>r.json()).catch(()=>null);if(r&&r.session)showBrief(r.session.brief)},4000);
  if(j.turn){const w=waiter();w.querySelector(".lbl").textContent=j.kind==="show_ref"?"Opening that drawing…":j.kind==="show_past"?"Looking through SDI's history…":"Making the concept and checking it…";
@@ -1978,8 +2000,7 @@ if(!rt||!sid)return;const at=Date.now()+(wait||0);
   const j=await fetch("/api/rt/context/"+sid+"?v="+encodeURIComponent(r0.ctxV||"")).then(r=>r.json()).catch(()=>null);
   if(rt!==r0)return;if(j&&!j.same&&j.instructions){r0.ctxV=j.v;r0.ctxSentAt=Date.now();rtSay({type:"session.update",session:{type:"realtime",instructions:j.instructions}})}
   if(r0.ctxMore){const m=r0.ctxMore;r0.ctxMore=0;rtContext(Math.max(0,m-Date.now()))}},wait||0)}
-function rtLog(role,text){fetch("/api/rt/log",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,role,text})}).catch(()=>{});rtContext(3500);
- if(role==="user")setTimeout(async()=>{const r=await fetch("/api/session/"+sid).then(r=>r.json()).catch(()=>null);if(r&&r.session)showBrief(r.session.brief)},4000)}
+function rtLog(role,text,itemId){postVoiceLine(text,itemId,role).catch(()=>{});rtContext(3500);}
 // 21 Nov 2026 (James's call): a line spoken before a tool call ("I'll capture that, then we'll cover...") and thinking
 // out loud ("let me think about how to phrase this") - the voice is told not to; each time it still does, it's logged
 // (Check-SameDay-Call and the server log show how often), so the rule can be tightened from evidence.
@@ -2070,7 +2091,7 @@ async function rtEvent(ev){const ty=ev.type||"";
  if(ty==="response.done"&&rt&&(rt.said||"").trim()){rt.prevSaid=rt.said;rt.prevAt=Date.now()}
  if(preamble(ev))return;
  if(rt&&!rt.heard&&/^(response\.created|response\.(output_)?audio_transcript\.delta|output_audio_buffer\.started)$/.test(ty))spokeNow();
- if(ty==="input_audio_buffer.speech_started"){clearTimeout(rt.replyT);rt.replyPending=false;clearTimeout(rt.owedT);clearTimeout(rt.againT);if(rt.speaking&&!rt.noisy&&(rt.lvl||0)>Math.max(0.05,(rt.floor||0)*4)){rtSay({type:"response.cancel"});rtSay({type:"output_audio_buffer.clear"});rt.pendingCreate=false}rt.inTurn=true;rt.peak=0;rt.speaking=false;talkUI(true,"Listening…");rt.youLive="";
+ if(ty==="input_audio_buffer.speech_started"){rt.phrase=(rt.phrase||0)+1;rt.pendingCreate=false;clearTimeout(rt.replyT);rt.replyPending=false;clearTimeout(rt.owedT);clearTimeout(rt.againT);if(rt.speaking&&!rt.noisy&&(rt.lvl||0)>Math.max(0.05,(rt.floor||0)*4)){rtSay({type:"response.cancel"});rtSay({type:"output_audio_buffer.clear"});rt.pendingCreate=false}rt.inTurn=true;rt.peak=0;rt.speaking=false;talkUI(true,"Listening…");rt.youLive="";
   if(!rt.rendering){if(LS.past){LS.past=false;LS.showing=false}lsYou("…",true);if(!LS.showing)lsBlur(true)}if(rt.bubble&&!rt.bubble.dataset.done){rt.bubble.dataset.done=1}
   rt.userRow=row('<span style="opacity:.6">…</span>',true)}
  else if(ty==="input_audio_buffer.speech_stopped"){rt.inTurn=false;talkUI(true,"Thinking…");if(rt.owed)owedLater()}   // what it held back while they spoke, unless their own reply covers it
@@ -2085,7 +2106,7 @@ async function rtEvent(ev){const ty=ev.type||"";
   rt.bubble.textContent+=ev.delta||"";rt.lastSdi=rt.bubble.textContent;voCap(rt.bubble.textContent,"sdi");rt.speaking=true;talkUI(true,"Speaking… (just talk to interrupt)");scrollEnd()}
  else if(ty==="output_audio_buffer.started"){rt.speaking=true}
  else if(ty==="output_audio_buffer.stopped"||ty==="output_audio_buffer.cleared"){rt.speaking=false}
- else if(ty==="response.output_audio_transcript.done"||ty==="response.audio_transcript.done"){if(rt.bubble)rt.bubble.dataset.done=1;if(ev.transcript&&sid)rtLog("assistant",ev.transcript)}
+ else if(ty==="response.output_audio_transcript.done"||ty==="response.audio_transcript.done"){if(rt.bubble)rt.bubble.dataset.done=1;if(ev.transcript&&sid)rtLog("assistant",ev.transcript,ev.item_id)}
  else if(ty==="response.function_call_arguments.done"){rtTool(ev.call_id,ev.name,ev.arguments)}
  else if(ty==="response.done"){try{chatter(ev.response)}catch(e){}rt.inResp=false;if(rt.pendingCreate){rt.pendingCreate=false;if(!rt.spoke)rtSay({type:"response.create"})}
   const u=ev.response&&ev.response.usage;if(u)fetch("/api/rt/usage",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,usage:u})}).then(r=>r.json()).then(j=>{if(j&&j.stop){toast("Today's AI budget is used up - live voice has stopped");rtStop()}}).catch(()=>{});
@@ -2098,10 +2119,10 @@ async function rtTool(call_id,name,args){
  let j;
  if(["make_concepts","more_options","change_option","show_views"].includes(name)){
   const call=rt;
-  try{await call.transcriptLog}catch(e){j={output:JSON.stringify({error:"A voice instruction could not be saved. Reconnect the call and confirm before drawing."})}}
+  try{await call.transcriptLog;if(call.logFailed)throw Error("Incomplete voice transcript")}catch(e){j={output:JSON.stringify({error:"A voice instruction could not be saved. Reconnect the call and confirm before drawing."})}}
   if(call!==rt)return;
  }
- for(let i=0;i<2&&!j;i++){try{j=await fetch("/api/rt/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,name,arguments:args})}).then(r=>r.json())}
+ for(let i=0;i<2&&!j;i++){try{j=await fetch("/api/rt/tool",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,name,call_id,arguments:args})}).then(r=>r.json())}
   catch(e){if(i===0){reportProblem("rt tool "+name+": "+((e&&e.message)||e));await new Promise(z=>setTimeout(z,1500))}
    else j={output:JSON.stringify({error:"the connection to SDI Live dropped for a moment - tell the AM in one short sentence and offer to try that again"})}}}
  if(j.transcription&&j.transcription.prompt&&rt){rt.hints=[...(rt.hints||[]),((j.transcription.prompt||"")+" "+(j.transcription.keywords||[]).join(", ")).trim()].slice(-3);rt.tr=j.transcription;   // the brief named more: the transcriber listens for it too

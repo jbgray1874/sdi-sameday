@@ -998,8 +998,9 @@ class LettingGoOfAPastJobTests(unittest.TestCase):
         self.assertNotIn("_ref_ask", b)
         self.assertEqual(b.get("design_route"), "new")
         self.brief(_ref_ask=["8928 - Gift Card Gondola End (2021-09)"])  # and none after that, in this brief
-        out, _ = draw()
-        self.assertTrue(out.get("started"), out)
+        out, starts = draw()
+        self.assertIn("already been used", out["note"])
+        self.assertEqual(starts, [])
 
     def test_something_new_saved_as_the_liked_job_is_not_looked_up(self):
         self.brief(liked_job="something new, not the old one")
@@ -2035,8 +2036,8 @@ class TheVoiceHasTheSavedChatTests(unittest.TestCase):
         r = subprocess.run([NODE, "-e", src], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), {"calls": 3, "sent": ["I1", "I2"]})
-        for where in ('postVoiceLine(tx).catch(()=>({})):Promise.resolve({});rtContext(3500);',
-                      'body:JSON.stringify({session:sid,role,text})}).catch(()=>{});rtContext(3500);',
+        for where in ('postVoiceLine(tx,itemId).catch(()=>({})):Promise.resolve({});rtContext(3500);',
+                      'postVoiceLine(text,itemId,role).catch(()=>{});rtContext(3500);',
                       'output:j.output||"{}"}});rtContext(600);'):
             self.assertIn(where, PAGE)        # after the AM's line, the voice's line, and every tool's answer
 
@@ -4062,7 +4063,7 @@ class TheClientPack(unittest.TestCase):
         import shutil as sh
         if not sh.which("pdftotext"):
             self.skipTest("pdftotext not installed")
-        return " ".join(subprocess.run(["pdftotext", path, "-"], capture_output=True, text=True, check=True).stdout.split())
+        return " ".join(subprocess.run(["pdftotext", "-enc", "UTF-8", path, "-"], capture_output=True, encoding="utf-8", check=True).stdout.split())
 
     def test_a_few_pages_with_everything_captured(self):
         path, n, _s = self.make()
@@ -4070,7 +4071,7 @@ class TheClientPack(unittest.TestCase):
         t = self.text(path)
         for want in ("Tesco coal bunker 412", "Andy Baxter", "Sarah Jones", "12431", "1800 x 600 x 400 mm",
                      "Keeps bagged coal dry", "Yes, by SDI", "Everything captured at briefing",
-                     "We listened to your brief", "From this concept to your stores", "Name"):
+                     "Design details to confirm", "From this concept to your stores", "Name"):
             self.assertIn(want, t)
 
     def test_nothing_internal(self):
@@ -4415,7 +4416,7 @@ class TwoDocumentsSDIAndTheClient(unittest.TestCase):
                                        {"kind": "ai", "label": "A", "data": dict(fig)}, 35, str(d), "A")
         finally:
             pdf_pack._safe_output = keep
-        t = " ".join(subprocess.run(["pdftotext", sdi, "-"], capture_output=True, text=True).stdout.split())
+        t = " ".join(subprocess.run(["pdftotext", "-enc", "UTF-8", sdi, "-"], capture_output=True, encoding="utf-8").stdout.split())
         for want in ("INTERNAL - FOR SDI ONLY", "Markup 35%", "GBP200.00", "GBP70.00", "GBP270", "GBP160.00", "GBP220"):
             self.assertIn(want, t)
         # the client pack, from the same figures: the same customer prices, and no markup anywhere
@@ -4424,7 +4425,7 @@ class TwoDocumentsSDIAndTheClient(unittest.TestCase):
         Image.new("RGB", (300, 200)).save(r)
         path, _n = client_pack.build(str(r.parent / "p.pdf"), {"brief": {"client": "Tesco", "volume_qty": "250"}, "refs": []},
                                      str(r), est=fig, markup_pct=35)
-        c = " ".join(subprocess.run(["pdftotext", path, "-"], capture_output=True, text=True).stdout.split())
+        c = " ".join(subprocess.run(["pdftotext", "-enc", "UTF-8", path, "-"], capture_output=True, encoding="utf-8").stdout.split())
         self.assertIn("£270", c)
         self.assertIn("£220", c)
         for never in ("35%", "markup", "Markup", "£200", "£160"):
@@ -4454,7 +4455,8 @@ class PacksAreFiledOnTheShare(unittest.TestCase):
         finally:
             L.packs_folder = keep
         self.assertTrue((Path(folder) / src.name).exists())
-        self.assertEqual(Path(folder).name, "M&S - Wine bay  phase 2 (abc123)")
+        self.assertEqual(Path(folder).name, "Client")
+        self.assertEqual(Path(folder).parent.name, "M&S - Wine bay  phase 2 (abc123)")
 
     def test_the_default_is_the_share_k_stands_for(self):
         self.assertEqual(L.PACKS_FOLDER, r"\\sdi-dc01\shareddata$\Shared\IT\AI & Automation\Design\SDI Scout\Tested client packs")
@@ -4771,7 +4773,7 @@ class VoiceRenderHoldTests(unittest.TestCase):
         self.starts = []
         def launch(*args, **kwargs):
             self.starts.append(L._session_by_id(self.sid)["brief"].get("lighting"))
-            jid = "hold-test-" + self.sid
+            jid = kwargs["t_override"]["_voice_render_token"].split(":")[-1]
             L.JOBS[jid] = {"done": True}
             return jid
         for name, replacement in (("_start_turn", launch), ("_busy_until_done", lambda *args: None),
@@ -4828,6 +4830,7 @@ class VoiceRenderHoldTests(unittest.TestCase):
         self.line("Hold off.")
         self.line("Go ahead.")
         self.assertEqual(len(self.starts), 1)
+        self.line("Make another option please.")
         r = self.client.post("/api/rt/tool", json={"session": self.sid, "name": "more_options", "arguments": {}})
         out = json.loads(r.get_json()["output"])
         self.assertNotIn("already been used", out.get("note", ""), out)
@@ -4847,7 +4850,7 @@ class OneLostLineNeverStopsTheRestTests(unittest.TestCase):
 
     def test_lines_after_a_failed_one_are_still_saved_in_order(self):
         h = PAGE
-        fn = h[h.index("function postVoiceLine(text){"):h.index("async function rtHeard")]
+        fn = h[h.index("function postVoiceLine("):h.index("async function rtHeard")]
         src = ("let posted=[],fail=1;let rt={},sid='s';function toast(){}\n"
                "global.fetch=async(u,o)=>{const t=JSON.parse(o.body).text;if(t==='two'&&fail){fail=0;throw Error('drop')}"
                "posted.push(t);return {ok:true,json:async()=>({})}};\n" + fn +
@@ -4963,7 +4966,7 @@ class JamesTestOnTheFirstOfDecemberTests(VoiceRenderHoldTests):
         line = ballpark.say_quick(q)
         self.assertNotIn("0 differences", line)
         self.assertIn("8358 (Food to go stand)", line)
-        self.assertIn("brought to today's money", line)
+        self.assertIn("no design adjustments recorded", line)
         self.assertIn("how many do they need", line)
         q.update(brief_qty=1)
         self.assertIn("£680 a unit at 1,", ballpark.say_quick(q))

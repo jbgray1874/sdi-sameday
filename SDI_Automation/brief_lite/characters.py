@@ -14,11 +14,11 @@ import re
 
 CHARACTERS = {
     "sid": {
-        "name": "Sid", "he": "he", "tagline": "Sharp, quick, UK designer",
+        "name": "Sid", "he": "he", "tagline": "Warm, practical UK designer",
         "rt_voice": "cedar", "tts_voice": "fable",
-        "manner": "A brisk, warm studio lead. Pick up one concrete detail from the brief, then ask the next useful question.",
+        "manner": "A warm, composed studio lead. Pick up one concrete detail and give the caller room to continue.",
         "accent": "a natural English voice",
-        "tts_style": ("A warm, natural British designer chatting to a colleague. Relaxed but brisk pace, "
+        "tts_style": ("A warm, natural British designer chatting to a colleague. An easy, measured pace, "
                       "light and friendly, contractions, no announcer voice, no robotic pauses."),
         "colour": "#F6D946",
     },
@@ -49,6 +49,7 @@ CHARACTERS = {
     },
 }
 DEFAULT = "sid"
+SPEECH_SPEED = 0.96
 
 
 def key(value):
@@ -74,7 +75,7 @@ def voice_rules(rules, c):
 
 
 def speech_style(c):
-    return f"{c['tts_style']} Speak in {c['accent']}. Read the supplied words as written."
+    return f"{c['tts_style']} Speak in {c['accent']}. Pause naturally between ideas and quantities. Read the supplied words as written."
 
 
 def say_name(text, c):
