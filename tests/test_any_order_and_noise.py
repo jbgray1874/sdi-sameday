@@ -4947,6 +4947,28 @@ class RecoveryAfterARestartTests(VoiceRenderHoldTests):
         self.assertEqual(L._session_by_id(self.sid)["brief"].get("client"), "Tesco")   # the brief survived
 
 
+class ClientLogosFromTheQuotePortalTests(unittest.TestCase):
+    """2 Dec 2026: the start-screen cards showed no logos - SDI Live's own logo folder doesn't exist on the server; the
+    logos are in the quote portal's library, which the client pack already used but /api/brand didn't."""
+
+    def test_the_brand_lookup_finds_portal_logos_as_the_pack_does(self):
+        import pdf_pack
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            from PIL import Image
+            Image.new("RGB", (60, 20), (0, 117, 74)).save(os.path.join(d, "MAndS.png"))
+            open(os.path.join(d, "Milwaukee.svg"), "w").write('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            with patch.object(pdf_pack, "PORTAL_LOGOS", d), patch.object(L, "LOGO_DIR", os.path.join(d, "nowhere")):
+                c = L.app.test_client()
+                ms = c.get("/api/brand?name=" + urllib.parse.quote("M&S")).get_json()
+                self.assertEqual(ms["logo"], "/brandlogo/MAndS.png")
+                self.assertEqual(c.get(ms["logo"]).status_code, 200)
+                tti = c.get("/api/brand?name=TTI").get_json()
+                self.assertEqual(tti["logo"], "/brandlogo/Milwaukee.svg")
+                self.assertEqual(c.get("/brandlogo/..%2F..%2Fetc%2Fpasswd").status_code, 404)
+                self.assertIsNone(c.get("/api/brand?name=Nobodyknows").get_json()["logo"])
+
+
 class JamesTestOnTheFirstOfDecemberTests(VoiceRenderHoldTests):
     """1 Dec 2026, James's own phone test (M&S, 6 ft x 2 ft x 18 in, "by the counter"): he said yes to the visual three
     times and was told to say "make the visual" plainly; Sid kept offering; "by the counter" became counter-top; and the

@@ -6889,9 +6889,11 @@ def api_brand():
                 break
         if logo:
             break
+    if not logo:
+        logo = _portal_logo([raw, raw.split(" ")[0]] + slugs)
     look = BRAND_LOOK.get(sl) or next((BRAND_LOOK[c] for c in slugs if c in BRAND_LOOK), None)
     if not look:
-        c = _logo_colour(os.path.join(LOGO_DIR, logo)) if logo else None
+        c = _logo_colour(_logo_path(logo)) if logo else None
         if not c:   # a steady colour from the name, so the same client always looks the same
             h = sum(ord(ch) * (i + 7) for i, ch in enumerate(sl)) % 360
             import colorsys
@@ -6904,11 +6906,43 @@ def api_brand():
                     "mono": raw.upper() if len(raw) <= 3 else "".join(w[0] for w in re.findall(r"[A-Za-z0-9&]+", raw)[:2]).upper()})
 
 
+def _portal_logo(names):
+    """2 Dec 2026 (James: the start-screen cards and calls showed no client logos - SDI Live's own folder doesn't exist on
+    the server): the quote portal's logo library (C:\\ClaudeVision\\assets\\customer_logos), matched exactly as the client
+    pack matches it ('M&S' finds MAndS.png, TTI finds Milwaukee). Raster first, then SVG - a browser draws SVG itself."""
+    import pdf_pack
+    want = [k for k in dict.fromkeys(pdf_pack._logo_key(n) for n in names if n) if k]
+    exts = [".png", ".jpg", ".jpeg", ".webp", ".svg"]
+    try:
+        files = {}
+        for f in os.listdir(pdf_pack.PORTAL_LOGOS):
+            stem, ext = os.path.splitext(f)
+            if ext.lower() in exts:
+                files.setdefault(pdf_pack._logo_key(stem), []).append(f)
+    except OSError:
+        return None
+    for k in want:
+        got = sorted(files.get(k) or [], key=lambda f: exts.index(os.path.splitext(f)[1].lower()))
+        if got:
+            return got[0]
+    return None
+
+
+def _logo_path(fn):
+    """A logo's file: SDI Live's own folder first, then the quote portal's library. Only a plain file name."""
+    import pdf_pack
+    fn = os.path.basename(fn or "")
+    for folder in (LOGO_DIR, pdf_pack.PORTAL_LOGOS):
+        p = os.path.join(folder, fn)
+        if fn and os.path.isfile(p):
+            return p
+    return None
+
+
 @app.route("/brandlogo/<path:fn>")
 def brandlogo(fn):
-    fn = os.path.basename(fn)
-    p = os.path.join(LOGO_DIR, fn)
-    if not os.path.isfile(p):
+    p = _logo_path(fn)
+    if not p:
         return ("", 404)
     return send_file(p, max_age=3600)
 
