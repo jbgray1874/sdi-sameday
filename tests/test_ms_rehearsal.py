@@ -320,6 +320,15 @@ def test_studio_portraits_and_custom_priority(tmp_path, monkeypatch):
     override = (tmp_path / "brand" / "studio_portraits" / "beth.png").read_bytes()
     (custom / "sid.png").write_bytes(override)
     (custom / "ray.png").write_bytes(override)
+    # 2 Dec 2026: old installed pictures no longer hide the studio portraits...
+    for key in ("ray", "sid"):
+        r = client.get("/api/avatar/" + key)
+        assert r.headers.get("X-SDI-Portrait-Rig") == key + "-v1"
+        assert r.data == (tmp_path / "brand" / "studio_portraits" / f"{key}.png").read_bytes()
+    # ...unless SDI asks for them
+    monkeypatch.setattr(L, "BASE", str(tmp_path))
+    (tmp_path / "studio_data").mkdir()
+    (tmp_path / "studio_data" / "ai_switch.json").write_text('{"custom_portraits": true}')
     installed = client.get("/api/avatar/ray")
     assert installed.data == override and "X-SDI-Portrait-Rig" not in installed.headers
     custom_sid = client.get("/api/avatar/sid")

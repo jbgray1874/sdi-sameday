@@ -7007,9 +7007,17 @@ def api_avatar(key):
     shows their initial on their colour."""
     import characters
     k = characters.key(key)
-    p = os.path.join(HERE, "brand", "avatars", f"{k}.png")
-    if not os.path.isfile(p):
-        p = os.path.join(HERE, "brand", "studio_portraits", f"{k}.png")
+    # 2 Dec 2026 (James: "that's a bug" - the old cartoon pictures in brand/avatars hid the new studio portraits, whose
+    # mouths move on a call): the studio portrait wins. An installed picture is used only when it's asked for
+    # ("custom_portraits": true in studio_data/ai_switch.json), or for a character with no studio portrait.
+    studio = os.path.join(HERE, "brand", "studio_portraits", f"{k}.png")
+    custom = os.path.join(HERE, "brand", "avatars", f"{k}.png")
+    try:
+        prefer_custom = json.load(open(os.path.join(BASE, "studio_data", "ai_switch.json"), encoding="utf-8")).get(
+            "custom_portraits") is True
+    except (OSError, ValueError):
+        prefer_custom = False
+    p = custom if (prefer_custom and os.path.isfile(custom)) or not os.path.isfile(studio) else studio
     if k != re.sub(r"[^a-z]", "", str(key).lower()) or not os.path.isfile(p):
         abort(404)
     response = send_file(p, mimetype="image/png", max_age=86400)
