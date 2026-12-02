@@ -43,10 +43,27 @@ async function exercise(browser, phone) {
       const btn=scope.getByRole("button",{name:label,exact:true});
       if(phone)await btn.tap();else await btn.click();
     };
+    async function drag(x,y){
+    if(phone){
+      const cdp=await context.newCDPSession(page);
+      for(const [type,dx] of [["touchStart",0],["touchMove",15],["touchMove",55],["touchMove",85],["touchEnd",0]])
+        await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+dx,y}]});
+      await cdp.detach();
+    }else{
+      await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+85,y,{steps:8});await page.mouse.up();
+    }
+    }
     const startButton=phone?"Rotate":"Pause rotation";
     await a.getByRole("button",{name:startButton,exact:true}).waitFor();
     await a.locator("model-viewer[inert]").waitFor({state:"attached"});
     await click(a,"Side");
+    await click(a,"Move");
+    const cv=a.locator("canvas[id]");
+    const pixels=()=>cv.evaluate(c=>c.toDataURL());
+    const side=await pixels();
+    const rect=await cv.boundingBox();
+    await drag(rect.x+rect.width/3,rect.y+rect.height/2);
+    assert.notEqual(await pixels(),side,"Move should reposition the scale model");
     release();
     const mv=a.locator("model-viewer:not([inert])");
     await mv.waitFor({timeout:30000});
@@ -57,6 +74,17 @@ async function exercise(browser, phone) {
     },{theta});
     await orbit(angles.Side);
     assert.equal(await a.getByRole("button",{name:"Rotate",exact:true}).getAttribute("aria-pressed"),"false");
+    assert.equal(await a.getByRole("button",{name:"Move",exact:true}).getAttribute("aria-pressed"),"true");
+    const camera=()=>mv.evaluate(el=>{
+      const {theta,phi,radius}=el.getCameraOrbit(),{x,y,z}=el.getCameraTarget();
+      return {theta,phi,radius,x,y,z}
+    });
+    const before=await camera();
+    const surface=await mv.boundingBox();
+    await drag(surface.x+surface.width/3,surface.y+surface.height/2);
+    const after=await camera();
+    for(const key of ["theta","phi","radius"])assert(Math.abs(after[key]-before[key])<0.0001,key+" changed in Move");
+    assert(Math.hypot(after.x-before.x,after.y-before.y,after.z-before.z)>0.001,"target moved");
     const frames=new Set();
     async function frame(){
       await mv.evaluate(el=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -77,14 +105,7 @@ async function exercise(browser, phone) {
     await click(a,"Rotate");await mv.scrollIntoViewIfNeeded();
     const box=await mv.boundingBox(), x=box.x+box.width*.45, y=box.y+box.height*.48;
     const oldTheta=await mv.evaluate(el=>el.getCameraOrbit().theta);
-    if(phone){
-      const cdp=await context.newCDPSession(page);
-      for(const [type,dx] of [["touchStart",0],["touchMove",15],["touchMove",55],["touchMove",85],["touchEnd",0]])
-        await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x:x+dx,y}]});
-      await cdp.detach();
-    }else{
-      await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+85,y,{steps:8});await page.mouse.up();
-    }
+    await drag(x,y);
     await page.waitForFunction(theta=>{
       const mv=document.querySelector("model-viewer");
       return !mv.autoRotate && Math.abs(mv.getCameraOrbit().theta-theta)>0.08;

@@ -1104,7 +1104,7 @@ body:not(.branded) .vs-you.live p::after{background:var(--ink)}
 @media(pointer:coarse){.model-controls button{min-height:44px}}
 .model-controls:not([hidden]){display:flex;gap:.35rem;flex-wrap:wrap;padding:.5rem .7rem}
 .model-controls button{border:1px solid #b5b5ad;border-radius:1.2rem;padding:.45rem .8rem;background:#fff;color:#141414;font:600 .83rem system-ui;cursor:pointer}
-.model-controls button:last-child{background:#181817;color:#fff}.model-controls button:focus-visible{outline:3px solid #8b7400}
+.model-controls button[aria-pressed="true"],.model-controls button:last-child{background:#181817;color:#fff}.model-controls button:focus-visible{outline:3px solid #8b7400}
 .vo-identity{font-weight:750;font-size:.9rem}.vo .vo-orb{transform:scale(1);box-shadow:0 0 0 2px #151515}
 .vo-orb .vo-face{box-shadow:none}.vo[data-s="speaking"] .vo-orb{box-shadow:0 0 0 calc(2px + var(--lvl)*6px) #dbc900}
 @media(prefers-reduced-motion:reduce){.vo .vo-orb,.vo .vo-orb i{transform:none!important;animation:none!important;transition:none!important}}
@@ -1640,7 +1640,7 @@ function m3dRot(a,yaw,pitch){const [x,y,z]=a,cy=Math.cos(yaw),sy=Math.sin(yaw),c
 function modelPainter(cv,m){const ctx=cv.getContext("2d"),faces=m3dFaces(m),S=Math.max(...m.size);
  const L=[0.45,0.75,0.5];
  const shade=(hex,k)=>{const n=parseInt(String(hex).slice(1),16);const f=v=>Math.round(Math.min(255,v*k));return `rgb(${f(n>>16)},${f(n>>8&255)},${f(n&255)})`};
- return function draw(yaw,pitch){const w=cv.width,h=cv.height,sc=Math.min(w,h)*0.76/S;
+ return function draw(yaw,pitch,offsetX=0,offsetY=0){const w=cv.width,h=cv.height,sc=Math.min(w,h)*0.76/S;
   const backdrop=ctx.createLinearGradient(0,0,0,h);backdrop.addColorStop(0,"#FAFAF8");backdrop.addColorStop(.67,"#F1F0EC");backdrop.addColorStop(1,"#E0DFDA");
   ctx.fillStyle=backdrop;ctx.fillRect(0,0,w,h);
   const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),rank=m3dOrder(m.parts,[-sy*cp,sp,cy*cp]);
@@ -1651,30 +1651,33 @@ function modelPainter(cv,m){const ctx=cv.getContext("2d"),faces=m3dFaces(m),S=Ma
   const foot=m3dRot([0,-m.size[0]/2,0],yaw,pitch);
   const rx=Math.max(1,(Math.abs(cy)*m.size[1]+Math.abs(sy)*m.size[2])*sc*.55);
   const ry=Math.max(2,Math.abs(sp)*(Math.abs(sy)*m.size[1]+Math.abs(cy)*m.size[2])*sc*.44);
-  ctx.save();ctx.translate(w/2,h/2-foot[1]*sc);ctx.scale(rx,ry);
+  ctx.save();ctx.translate(w*(.5+offsetX),h*(.5+offsetY)-foot[1]*sc);ctx.scale(rx,ry);
   const shadow=ctx.createRadialGradient(0,0,0,0,0,1);
   shadow.addColorStop(0,"rgba(38,39,34,.19)");shadow.addColorStop(1,"rgba(38,39,34,0)");
   ctx.fillStyle=shadow;ctx.fillRect(-1,-1,2,2);ctx.restore();
   for(const f of list){const k=0.6+0.5*Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]);ctx.beginPath();
-   f.pr.forEach((q,i)=>{const X=w/2+q[0]*sc,Y=h/2-q[1]*sc;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
+   f.pr.forEach((q,i)=>{const X=w*(.5+offsetX)+q[0]*sc,Y=h*(.5+offsetY)-q[1]*sc;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});ctx.closePath();
    ctx.fillStyle=shade(f.c,k);ctx.fill();ctx.strokeStyle="rgba(35,35,32,.22)";ctx.lineWidth=.85;ctx.stroke()}}
 }
 function m3dRun(cv,m,changed=()=>{}){if(!cv||!m)return;
  const paint=modelPainter(cv,m);
  let yaw=-0.6,pitch=0.3,auto=!matchMedia("(prefers-reduced-motion: reduce)").matches,drag=null,frame=0,last=0;
+ let offsetX=0,offsetY=0;
+ function redraw(){paint(yaw,pitch,offsetX,offsetY)}
+ function pan(dx,dy){offsetX+=dx/cv.clientWidth;offsetY+=dy/cv.clientHeight;redraw()}
  function tick(now){
   frame=0;if(!cv.isConnected||!auto)return;
-  if(!last||now-last>=32){yaw+=last?Math.min(now-last,100)*0.00036:0;paint(yaw,pitch);last=now}
+  if(!last||now-last>=32){yaw+=last?Math.min(now-last,100)*0.00036:0;redraw();last=now}
   frame=requestAnimationFrame(tick);
  }
  cv.addEventListener("pointerdown",e=>{auto=false;changed(auto);drag=[e.clientX,e.clientY,yaw,pitch];try{cv.setPointerCapture(e.pointerId)}catch(_){}});
- cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));paint(yaw,pitch)});
+ cv.addEventListener("pointermove",e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.012;pitch=Math.max(-1.2,Math.min(1.2,drag[3]+(e.clientY-drag[1])*0.012));redraw()});
  cv.addEventListener("pointerup",()=>{drag=null});cv.addEventListener("pointercancel",()=>{drag=null});
  function motion(value){auto=value;last=0;changed(auto);if(auto&&!frame)frame=requestAnimationFrame(tick)}
- function view(angle){motion(false);yaw=angle;pitch=angle===-0.6?0.3:0.12;paint(yaw,pitch)}
+ function view(angle){offsetX=offsetY=0;motion(false);yaw=angle;pitch=angle===-0.6?0.3:0.12;redraw()}
  cv.addEventListener("dblclick",()=>view(-0.6));
- paint(yaw,pitch);motion(auto);
- return {view,toggle:()=>motion(!auto),pose:()=>({yaw,pitch,auto})}
+ redraw();motion(auto);
+ return {view,pan,stop:()=>motion(false),toggle:()=>motion(!auto),pose:()=>({yaw,pitch,auto,offsetX,offsetY})}
 }
 function m3dControls(cv,model,bar){
  const play=document.createElement("button");
@@ -1682,25 +1685,69 @@ function m3dControls(cv,model,bar){
   play.textContent=on?"Pause rotation":"Rotate";play.setAttribute("aria-pressed",String(on))
  };
  let controller=m3dRun(cv,model,showRotation);
- for(const [label,angle] of [["Front",0],["Side",Math.PI/2],["Rear",Math.PI],["Perspective",-0.6]]){
-  const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=()=>controller.view(angle);bar.appendChild(b)
+ let surface=cv,moving=false;
+ const move=document.createElement("button");
+ move.type="button";move.textContent="Move";move.setAttribute("aria-pressed","false");
+ move.title="Drag to move the model, or use the arrow keys. Select again to return to orbit.";
+ function setMove(enabled){
+  moving=enabled;move.setAttribute("aria-pressed",String(enabled));
+  surface.style.cursor=enabled?"move":"";
+  if(surface.localName==="model-viewer")surface.touchAction=enabled?"none":"pan-y";
+  if(enabled)controller.stop()
  }
- play.type="button";play.onclick=()=>controller.toggle();bar.appendChild(play);
+ move.onclick=()=>setMove(!moving);
+ function bindMove(el){
+  let last=null;
+  el.addEventListener("pointerdown",e=>{
+   if(!moving)return;
+   e.stopImmediatePropagation();e.preventDefault();
+   if(last||e.button!==0)return;
+   last={id:e.pointerId,x:e.clientX,y:e.clientY};el.setPointerCapture(e.pointerId)
+  },true);
+  el.addEventListener("pointermove",e=>{
+   if(!moving||last?.id!==e.pointerId)return;
+   e.stopImmediatePropagation();controller.pan(e.clientX-last.x,e.clientY-last.y);
+   last.x=e.clientX;last.y=e.clientY
+  },true);
+  for(const name of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(name,e=>{
+   if(last?.id===e.pointerId){last=null;if(moving)e.stopImmediatePropagation()}
+  },true)
+ }
+ move.onkeydown=e=>{
+  const step={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[e.key];
+  if(moving&&step){e.preventDefault();controller.pan(...step)}
+  if(e.key==="Escape")setMove(false)
+ };
+ bindMove(cv);
+ for(const [label,angle] of [["Front",0],["Side",Math.PI/2],["Rear",Math.PI],["Perspective",-0.6]]){
+  const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=()=>{setMove(false);controller.view(angle)};bar.appendChild(b)
+ }
+ bar.appendChild(move);play.type="button";play.onclick=()=>{setMove(false);controller.toggle()};bar.appendChild(play);
  return mv=>{
-  const {yaw,pitch,auto}=controller.pose();
+  const {yaw,pitch,auto,offsetX,offsetY}=controller.pose();surface=mv;
   function motion(on){mv.autoRotate=on;showRotation(on)}
   function orbit(yaw,pitch,radius){
    mv.resetTurntableRotation();
    mv.cameraOrbit=`${-yaw}rad ${Math.PI/2-pitch}rad ${radius}`;
    mv.jumpCameraToGoal()
   }
+  function pan(dx,dy){
+   const camera=mv.getCameraOrbit(),angle=camera.theta-mv.turntableRotation;
+   const scale=2*camera.radius*Math.tan(mv.getFieldOfView()*Math.PI/360)/mv.clientHeight;
+   const right=-dx*scale,up=dy*scale,target=mv.getCameraTarget();
+   const x=target.x+right*Math.cos(angle)-up*Math.cos(camera.phi)*Math.sin(angle);
+   const y=target.y+up*Math.sin(camera.phi);
+   const z=target.z-right*Math.sin(angle)-up*Math.cos(camera.phi)*Math.cos(angle);
+   mv.cameraTarget=`${x}m ${y}m ${z}m`;mv.jumpCameraToGoal()
+  }
   controller={
+   pan,stop:()=>motion(false),
    view(angle){motion(false);mv.cameraTarget="auto auto auto";orbit(angle,angle===-0.6?0.3:0.12,"auto")},
    toggle(){motion(!mv.autoRotate)}
   };
   mv.addEventListener("pointerdown",()=>motion(false));
   mv.addEventListener("camera-change",e=>{if(e.detail.source==="user-interaction"&&mv.autoRotate)motion(false)});
-  orbit(yaw,pitch,"auto");motion(auto)
+  orbit(yaw,pitch,"auto");if(offsetX||offsetY)pan(offsetX*mv.clientWidth,offsetY*mv.clientHeight);bindMove(mv);motion(auto);setMove(moving)
  }
 }
 function exportTurntable(button,model,label){
