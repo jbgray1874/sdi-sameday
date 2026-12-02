@@ -1220,6 +1220,7 @@ body:not(.branded) .main.live-blur .vstage{background:var(--stone)}
    <a class="sn" data-v="home" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></a>
    <a class="sn" data-v="all" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="9" y="4" width="4" height="16" rx="1"/><path d="m15.5 5 3.6-1 2.4 15.6-3.6 1z"/></svg><span>All</span></a>
    <a class="sn" data-v="images" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg><span>Images</span></a>
+   <a class="sn" href="documents/" target="_blank" rel="noopener"><svg class="svgi" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7V5h7l2 2h9v12H3z"/></svg><span>Job documents</span></a>
    <a class="sn" data-v="docs" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Sheets &amp; PDFs</span></a>
   </nav>
   <div class="rlab rlabp">Spaces <button id="adds" title="New Space - a library of photos that inspires every concept">＋</button></div>
@@ -1890,7 +1891,7 @@ function render(x){
  const sheet=x.role==="sheet";if(sheet)setStep(5);
  return block(`<div class="card"><div class="doc ${sheet?"":"int"}"><div class="pdf">PDF</div><div>${sheet?`<span class="ready">● Ready to send to the client</span>`:""}<b>${esc(x.caption||"Brief PDF")}</b>
   <small>${sheet?"One page · SDI branded · no costs or internal info":"Internal · history, costs, loading, timings, assumptions"}</small></div>
-  <div class="acts"><a class="btn pri" href="${x.url}" target="_blank">Open</a><a class="btn" href="${x.url}" download>⬇</a></div></div></div>`)}
+  <div class="acts"><a class="btn pri" href="${x.url}" target="_blank">Open</a><a class="btn" href="${x.url}" download>⬇</a>${sid?`<a class="btn" href="documents/${encodeURIComponent(sid)}/" target="_blank" rel="noopener">Job documents</a>`:""}</div></div></div>`)}
 function md(s){return esc(s).replace(/\*([^*\n]+)\*/g,"<b>$1</b>").replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g,"$1<i>$2</i>")}
 function sayAdd(s){if(talkOn&&s)lastAsk=(lastAsk?lastAsk+" ":"")+s;if(vnReply&&s&&!talkOn)vnQueue.push(s)}
 function askRow(x){refBox=optBox=null;sayAdd(x.text);

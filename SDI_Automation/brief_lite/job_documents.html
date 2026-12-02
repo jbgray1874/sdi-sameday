@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ job.title ~ ' · ' if job else '' }}Job documents | SDI Live</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;color:#191919;background:#f6f5f2}
+header{background:#141414;color:#fff;padding:15px max(5vw,20px);display:flex;gap:18px;align-items:center}header a{color:inherit;font-weight:750;text-decoration:none}header span{border-left:1px solid #666;padding-left:18px}
+main{max-width:980px;margin:auto;padding:28px 20px 64px}h1{font-size:clamp(2rem,6vw,3.3rem);line-height:1.05;letter-spacing:-.045em;margin:.45em 0}h2{font-size:1.22rem;margin:1.5em 0 .5em}h3{font-size:1rem;margin:13px 0 0}
+a{color:inherit}a:hover{text-decoration:underline}form{display:flex;gap:8px;align-items:end;margin:22px 0}label{display:grid;gap:4px;flex:1;font-weight:600}input,button{font:inherit;border-radius:7px;border:1px solid #aaa;padding:10px 14px}input{width:100%;min-width:0}button{background:#191919;color:white;cursor:pointer}small,time,.meta{color:#595953;font-size:.88rem}
+ul{list-style:none;padding:0;margin:5px 0 16px}.row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;text-decoration:none;border-bottom:1px solid #deded8;background:white}.row strong{overflow-wrap:anywhere}.row time{white-space:nowrap}.row:hover{background:#eeede8}
+details{background:white;border:1px solid #d6d5ce;padding:10px 14px;margin:14px 0}summary{cursor:pointer;font-weight:600}code{display:block;overflow-wrap:anywhere;white-space:normal;font-size:.9rem;margin:9px 0}.copy{padding:5px 12px;font-size:.86rem}p{margin:.5rem 0}.notice{border-left:3px solid #a88c4c;padding-left:10px}a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #916c00}.group{border-top:2px solid #252522;margin-top:24px}.group h2{margin:.7em 0 .3em}@media(max-width:520px){.row{padding:12px}.row time{font-size:.78rem}main{padding:16px}header{padding:12px 16px}}
+</style></head><body>
+<header><a href="{{ base }}/">SDI Live</a><span>Job documents</span></header>
+<main>
+{% if job %}<a href="{{ base }}/documents/">← All jobs</a><h1>{{ job.title }}</h1>
+<p class="meta">{% if job.number %}Job {{ job.number }} · {% endif %}Brief {{ job.id }}</p>
+{% else %}<h1>Job documents</h1><p>Choose a job to open its client pack, internal costing and supporting files.</p>{% endif %}
+{% for notice in notices %}<p class="notice">{{ notice }}</p>{% endfor %}
+<details><summary>Where files are saved</summary>
+{% if root %}<p>Shared folder</p>{% for path in (job.folders if job and job.folders else [root]) %}<div><code>{{ path }}</code><button class="copy" type="button">Copy folder path</button></div>{% endfor %}
+<p class="meta">Paste the shared path into File Explorer on an SDI-connected computer.</p>{% endif %}
+<p>Server output folder</p><code>{{ out }}</code></details>
+{% if not job %}
+<form><label>Find a job<input type="search" name="q" value="{{ q }}" placeholder="Client, job name or number"></label><button>Search</button></form>
+<ul>{% for j in jobs %}<li><a class="row" href="{{ base }}/documents/{{ j.id|urlencode }}/"><span><strong>{{ j.title }}</strong><br><small>{% if j.number %}Job {{ j.number }} · {% endif %}Brief {{ j.id }}</small></span><span aria-hidden="true">→</span></a></li>
+{% else %}<li>{{ 'No jobs match this search.' if q else 'No jobs have been saved yet.' }}</li>{% endfor %}</ul>
+{% if total>50 %}<nav aria-label="Job list pages">{% if page>1 %}<a href="?q={{ q|urlencode }}&amp;page={{ page-1 }}">Previous</a> · {% endif %}Page {{ page }} of {{ (total+49)//50 }}{% if page*50<total %} · <a href="?q={{ q|urlencode }}&amp;page={{ page+1 }}">Next</a>{% endif %}</nav>{% endif %}
+{% else %}
+{% for issue, audiences in groups.items() %}<section class="group"><h2>{{ 'Issue ' ~ issue[6:14] if issue else 'Job files' }}</h2>
+{% for audience in ['Client','Internal','Working files','Earlier files'] if audience in audiences %}
+<h3>{{ 'Client files' if audience=='Client' else 'Internal · SDI only' if audience=='Internal' else audience }}</h3>
+{% if audience=='Earlier files' %}<small>These files were saved before client and internal folders were used. Check their contents before sharing.</small>{% endif %}
+<ul>{% for f in audiences[audience] %}<li><a class="row" target="_blank" rel="noopener" href="{{ base }}/documents/{{ job.id|urlencode }}/{{ f.group }}/{{ f.name|urlencode }}"><span><strong>{{ f.name }}</strong><br><small>{{ 'Shared folder' if f.shared else 'Server copy' }}</small></span><time>{{ f.date }}</time></a></li>{% endfor %}</ul>{% endfor %}</section>
+{% else %}<p>This job has no generated files available yet.</p>{% endfor %}
+{% endif %}<output aria-live="polite" id="status"></output></main>
+<script>
+document.querySelectorAll(".copy").forEach(button=>button.onclick=async()=>{
+ const code=button.previousElementSibling;
+ try{await navigator.clipboard.writeText(code.textContent);button.textContent="Copied"}
+ catch{const r=document.createRange();r.selectNodeContents(code);const s=getSelection();s.removeAllRanges();s.addRange(r);document.getElementById("status").textContent="Folder path selected. Copy it to open in File Explorer."}
+});
+</script></body></html>

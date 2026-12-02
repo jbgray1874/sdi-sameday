@@ -8013,6 +8013,10 @@ def unlock():
     return r
 
 
+import job_documents
+job_documents.register(app, db, packs_folder, lambda: OUT, _prefix)
+
+
 @app.route("/")
 def page():
     html = open(os.path.join(HERE, "lite_page.html"), encoding="utf-8").read()
