@@ -20,7 +20,7 @@ CHARACTERS = {
         "accent": "a natural English voice",
         "tts_style": ("A warm, natural British designer chatting to a colleague. An easy, measured pace, "
                       "light and friendly, contractions, no announcer voice, no robotic pauses."),
-        "colour": "#F6D946",
+        "colour": "#0E0E0C",          # black, not yellow (2 Dec 2026)
     },
     "beth": {
         "name": "Beth", "he": "she", "tagline": "Account director",
