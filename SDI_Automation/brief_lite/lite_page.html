@@ -1098,6 +1098,10 @@ body:not(.branded) .vs-you.live p::after{background:var(--ink)}
  .vs-sdi p{font-size:27px}
 }
 @media (prefers-reduced-motion:reduce){.hero-art i{animation:none}}
+.m3d{position:relative}
+.m3d model-viewer{display:block;width:100%;height:440px;background:#F4F4F0;border-radius:12px}
+.m3d model-viewer[inert]{position:absolute;top:0;left:0;opacity:0;pointer-events:none}
+@media(pointer:coarse){.model-controls button{min-height:44px}}
 .model-controls:not([hidden]){display:flex;gap:.35rem;flex-wrap:wrap;padding:.5rem .7rem}
 .model-controls button{border:1px solid #b5b5ad;border-radius:1.2rem;padding:.45rem .8rem;background:#fff;color:#141414;font:600 .83rem system-ui;cursor:pointer}
 .model-controls button:last-child{background:#181817;color:#fff}.model-controls button:focus-visible{outline:3px solid #8b7400}
@@ -1518,32 +1522,54 @@ function m3dCard(m,cap,label){if(!m||!m.parts)return null;const id="m3d"+Math.ra
  setTimeout(()=>{
   const cv=document.getElementById(id);
   if(!cv)return;
-  m3dControls(cv,m,cv.parentElement.querySelector(".model-controls"));
+  const useTextured=m3dControls(cv,m,cv.parentElement.querySelector(".model-controls"));
+  if(label)real3d(el,label,useTextured);
   if(cv.captureStream&&window.MediaRecorder&&["video/mp4","video/webm"].some(t=>MediaRecorder.isTypeSupported(t))){
    const button=document.createElement("button");button.className="btn";button.textContent="🎬 Record turntable (block model, 6 s)";
    cv.parentElement.appendChild(button);button.onclick=()=>exportTurntable(button,m,label);
   }
- },0);if(label)real3d(el,label);return el}
+ },0);return el}
 // 25 Nov 2026 (James: "use the 3D service for now"): the real, textured 3D model of the design, made from its render by
 // Meshy on the server, swapped in for the block model when it's ready - turned by mouse or finger with Google's
 // <model-viewer>. Nothing changes when the service is off or fails: the block model stays.
 let mvLoad=null;
 function mvReady(){if(!mvLoad)mvLoad=new Promise((ok,no)=>{const sc=document.createElement("script");sc.type="module";
- sc.src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js";sc.onload=ok;sc.onerror=no;document.head.appendChild(sc)});return mvLoad}
-function real3d(el,label){const chat=sid;let n=0;
+ sc.src="https://cdn.jsdelivr.net/npm/@google/model-viewer@3.5.0/dist/model-viewer.min.js";sc.onload=ok;sc.onerror=()=>{mvLoad=null;sc.remove();no(new Error("3D viewer unavailable"))};document.head.appendChild(sc)});return mvLoad}
+function real3d(el,label,useTextured){const chat=sid;let n=0;
+ const current=()=>el.isConnected&&sid===chat;
+ const hint=el.querySelector(".m3dh");
+ const fallback=()=>{if(current())hint.textContent="Showing the scale model. The textured model could not load."};
  const tick=async()=>{if(!el.isConnected||sid!==chat||++n>90)return;
   const j=await fetch(`/api/real3d/${chat}?label=${encodeURIComponent(label)}`).then(r=>r.json()).catch(()=>null);
-  if(!j||j.status==="none"||j.status==="error")return;
-  if(j.status==="done"&&j.url){try{await mvReady()}catch(e){return}
-   const cv=el.querySelector("canvas"),h=el.querySelector(".m3dh");if(!cv)return;
-   const mv=document.createElement("model-viewer");mv.setAttribute("src",j.url);if(j.thumb)mv.setAttribute("poster",j.thumb);
-   if(!matchMedia("(prefers-reduced-motion: reduce)").matches)mv.setAttribute("auto-rotate","");
-   ["camera-controls","touch-action"].forEach(a=>mv.setAttribute(a,a==="touch-action"?"pan-y":""));
-   mv.setAttribute("shadow-intensity","1");mv.setAttribute("exposure","1.1");mv.setAttribute("alt","The design in 3D - drag to turn it");
-   mv.style.cssText="width:100%;height:440px;background:#F4F4F0;border-radius:12px";cv.replaceWith(mv);
-   const controls=el.querySelector(".model-controls");if(controls)controls.hidden=true;
-   if(h)h.innerHTML="The real 3D model of the design, made from its render &middot; drag to turn it, pinch or scroll to zoom";return}
-  const h=el.querySelector(".m3dh");if(h&&j.status==="running")h.innerHTML=`Drag to turn it &middot; the real 3D model of the design is being made${j.progress?` (${j.progress}%)`:""}…`;
+  if(!current()||!j||j.status==="none")return;
+  if(j.status==="error"){fallback();return}
+  if(j.status==="done"&&j.url){
+   try{await mvReady()}catch(e){fallback();return}
+   const cv=el.querySelector("canvas");
+   if(!current()||!cv)return;
+   const mv=document.createElement("model-viewer");
+   mv.inert=true;
+   mv.setAttribute("loading","eager");
+   mv.setAttribute("camera-controls","");
+   mv.setAttribute("touch-action","pan-y");
+   mv.setAttribute("interaction-prompt","none");
+   mv.setAttribute("auto-rotate-delay","0");
+   mv.setAttribute("shadow-intensity","1");
+   mv.setAttribute("exposure","1.1");
+   mv.setAttribute("alt","Textured design. Drag to turn it or use the view buttons.");
+   if(j.thumb)mv.setAttribute("poster",j.thumb);
+   function failed(){mv.remove();fallback()}
+   mv.addEventListener("error",failed,{once:true});
+   mv.addEventListener("load",()=>{
+    if(!current()){mv.remove();return}
+    useTextured(mv);
+    mv.removeEventListener("error",failed);
+    cv.remove();mv.inert=false;
+    hint.textContent="Textured model · drag to turn, pinch or scroll to zoom.";
+   },{once:true});
+   mv.src=j.url;cv.after(mv);return
+  }
+  if(j.status==="running")hint.textContent="Drag to turn the scale model while the textured model is being made.";
   setTimeout(tick,8000)};
  setTimeout(tick,1500)}
 function m3dFaces(m){const [H,W,D]=m.size,out=[];
@@ -1602,17 +1628,34 @@ function m3dRun(cv,m,changed=()=>{}){if(!cv||!m)return;
  function view(angle){motion(false);yaw=angle;pitch=angle===-0.6?0.3:0.12;paint(yaw,pitch)}
  cv.addEventListener("dblclick",()=>view(-0.6));
  paint(yaw,pitch);motion(auto);
- return {view,toggle:()=>motion(!auto)}
+ return {view,toggle:()=>motion(!auto),pose:()=>({yaw,pitch,auto})}
 }
 function m3dControls(cv,model,bar){
  const play=document.createElement("button");
- const controller=m3dRun(cv,model,on=>{
+ const showRotation=on=>{
   play.textContent=on?"Pause rotation":"Rotate";play.setAttribute("aria-pressed",String(on))
- });
+ };
+ let controller=m3dRun(cv,model,showRotation);
  for(const [label,angle] of [["Front",0],["Side",Math.PI/2],["Rear",Math.PI],["Perspective",-0.6]]){
   const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=()=>controller.view(angle);bar.appendChild(b)
  }
- play.type="button";play.onclick=controller.toggle;bar.appendChild(play)
+ play.type="button";play.onclick=()=>controller.toggle();bar.appendChild(play);
+ return mv=>{
+  const {yaw,pitch,auto}=controller.pose();
+  function motion(on){mv.autoRotate=on;showRotation(on)}
+  function orbit(yaw,pitch,radius){
+   mv.resetTurntableRotation();
+   mv.cameraOrbit=`${-yaw}rad ${Math.PI/2-pitch}rad ${radius}`;
+   mv.jumpCameraToGoal()
+  }
+  controller={
+   view(angle){motion(false);mv.cameraTarget="auto auto auto";orbit(angle,angle===-0.6?0.3:0.12,"auto")},
+   toggle(){motion(!mv.autoRotate)}
+  };
+  mv.addEventListener("pointerdown",()=>motion(false));
+  mv.addEventListener("camera-change",e=>{if(e.detail.source==="user-interaction"&&mv.autoRotate)motion(false)});
+  orbit(yaw,pitch,"auto");motion(auto)
+ }
 }
 function exportTurntable(button,model,label){
  const chat=sid;
