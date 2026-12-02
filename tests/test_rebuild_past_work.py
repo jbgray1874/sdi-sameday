@@ -221,6 +221,31 @@ class RebuildFromWTests(unittest.TestCase):
             lite_search.THUMB_DIRS[:] = keep[1]
             shutil.rmtree(other, ignore_errors=True)
 
+    def test_a_refused_w_letter_is_read_through_its_share(self):
+        """3 Dec 2026: the nightly task (SYSTEM) got 'Access is denied' on W:\\Design\\... - it reads \\\\sdi-dc01\\CAD."""
+        import lite_search
+        R, real_scandir, keep = self.R, os.scandir, (lite_search._drive_map, lite_search.real_path)
+
+        def scandir(p="."):
+            if str(p).startswith("W:"):
+                raise PermissionError(5, "Access is denied", str(p))
+            return real_scandir(p)
+        try:
+            lite_search._drive_map = lambda: {"W": str(self.w.parent)}
+            lite_search.real_path = lambda p: str(p)
+            R.os.scandir = scandir
+            R._letter_refused.clear()
+            con = R.cache()
+            self.assertTrue(R.walk(con, time.time() + 600, ["W:\\" + self.w.name]))
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM images").fetchone()[0], 3)
+            self.assertIn("W", R._letter_refused)
+            self.assertEqual(R.real("W:\\x\\y.jpg"), os.path.join(str(self.w.parent), "x\\y.jpg"))
+            con.close()
+        finally:
+            R.os.scandir = real_scandir
+            lite_search._drive_map, lite_search.real_path = keep
+            R._letter_refused.clear()
+
     def test_title_blocks(self):
         f = self.R.title_block("TITLE: Gondola end header\nDATE 03/10/2026\nDRAWN BY A JONES\nWEIGHT: 2.4 kg")
         self.assertEqual(f, {"title": "Gondola end header", "date": "03/10/2026", "drawn_by": "A JONES",

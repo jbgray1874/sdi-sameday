@@ -90,7 +90,7 @@ def _set(con, k, v):
 
 
 def data_dir():
-    """Where the thumbnails and the work in progress go (2 Dec 2026: C: had 22.7 GB free - the build needs ~17 GB, so
+    r"""Where the thumbnails and the work in progress go (2 Dec 2026: C: had 22.7 GB free - the build needs ~17 GB, so
     they can go on another of the server's disks). None = C:\SDI_Automation as before."""
     try:
         return (json.load(open(SETTING, encoding="utf-8")) or {}).get("data_dir") or None
@@ -128,9 +128,33 @@ def roots():
         return ROOTS
 
 
+_letter_refused = set()
+
+
 def real(p):
+    r"""W:\... as this process can open it. 3 Dec 2026: as SYSTEM (the nightly task) the W: letter is there but refused
+    ("Access is denied"), so a drive whose letter is refused is read through its share (\\sdi-dc01\CAD) instead."""
     import lite_search
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", str(p or ""))
+    if m and m.group(1).upper() in _letter_refused:
+        share = lite_search._drive_map().get(m.group(1).upper())
+        if share:
+            return os.path.join(share, m.group(2))
     return lite_search.real_path(p)
+
+
+def _list_root(root):
+    """The client folders under one root - by its letter, or by its share when the letter is refused."""
+    try:
+        return os.scandir(real(root))
+    except PermissionError:
+        m = re.match(r"^([A-Za-z]):", str(root))
+        d = m.group(1).upper() if m else ""
+        if not d or d in _letter_refused:
+            raise
+        _letter_refused.add(d)
+        say(f"the {d}: letter is refused for this account - reading its share instead ({real(root)})")
+        return os.scandir(real(root))
 
 
 def low_priority():
@@ -155,7 +179,7 @@ def walk(con, deadline, root_list=None):
     clients = []
     for root in root_list or roots():
         try:
-            clients += [(root, e.name) for e in os.scandir(real(root)) if e.is_dir() and not SKIP_DIRS.match(e.name)]
+            clients += [(root, e.name) for e in _list_root(root) if e.is_dir() and not SKIP_DIRS.match(e.name)]
         except OSError as e:
             say(f"can't list {root}: {e}")
             return False
@@ -408,7 +432,7 @@ def measure(root_list=None, out=print):
     for root in root_list or roots():
         top = real(root)
         try:
-            entries = [e for e in os.scandir(top) if e.is_dir() and not SKIP_DIRS.match(e.name)]
+            entries = [e for e in _list_root(root) if e.is_dir() and not SKIP_DIRS.match(e.name)]
         except OSError as e:
             out(f"STOP: can't read {root} ({top}): {e}")
             return 2

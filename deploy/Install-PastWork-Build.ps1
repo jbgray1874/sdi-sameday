@@ -11,9 +11,11 @@
     Run ON THE SERVER, PowerShell "Run as administrator":
         powershell -ExecutionPolicy Bypass -File C:\Tools\Install-PastWork-Build.ps1
     Remove:  ... -File C:\Tools\Install-PastWork-Build.ps1 -Remove
+    As an account that can read W: (3 Dec 2026: SYSTEM was refused W:) - asks for its password, never shown or kept here:
+        ... -File C:\Tools\Install-PastWork-Build.ps1 -RunAs "SDI\svc-account"
 #>
 [CmdletBinding()]
-param([string]$Live = "C:\SDI_Automation", [string]$At = "20:00", [double]$Hours = 10, [switch]$Remove)
+param([string]$Live = "C:\SDI_Automation", [string]$At = "20:00", [double]$Hours = 10, [string]$RunAs = "", [switch]$Remove)
 $ErrorActionPreference = "Stop"
 $Task = "SDI Live Past Work Build"
 if ($Remove) { Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue; Write-Host "Removed $Task"; exit 0 }
@@ -23,9 +25,18 @@ if (-not (Test-Path -LiteralPath $py)) { Write-Host "No Python at $py" -Foregrou
 if (-not (Test-Path -LiteralPath $script)) { Write-Host "No $script - deploy SDI Live first" -ForegroundColor Red; exit 1 }
 $action = New-ScheduledTaskAction -Execute $py -Argument "`"$script`" --all --hours $Hours" -WorkingDirectory (Join-Path $Live "brief_lite")
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
-$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours ($Hours + 1)) -StartWhenAvailable -Priority 7
-Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+if ($RunAs) {
+    $cred = Get-Credential -UserName $RunAs -Message "Password for $RunAs (the account the nightly build runs as - it must be able to read W:)"
+    if (-not $cred) { Write-Host "No password given - nothing changed." -ForegroundColor Red; exit 1 }
+    Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Settings $settings -RunLevel Highest -User $cred.UserName `
+        -Password $cred.GetNetworkCredential().Password -Force | Out-Null
+    $cred = $null
+    Write-Host "  [ok]    runs as $RunAs" -ForegroundColor Green
+} else {
+    $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName $Task -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+}
 Write-Host "  [ok]    '$Task' runs every night at $At for up to $Hours hours." -ForegroundColor Green
 Write-Host "          Start it now:  Start-ScheduledTask -TaskName '$Task'" -ForegroundColor Gray
 Write-Host "          Progress:      & `"$py`" `"$script`" --status" -ForegroundColor Gray
