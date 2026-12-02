@@ -76,6 +76,7 @@ NOW_DO = {   # 4 Nov 2026: tightened with VOICE_RULES - each says only what this
                "change it? Wait for a clear answer, record any change, then make_concepts.",
     # 20 Nov 2026 (Matt): they asked for it - draw it, no more questions first
     "render": "They've asked for the visual: make_concepts now, with the design_route they gave.",
+    "listen": "The render has already been offered or put on hold. Record details, answer questions and wait. Do not prompt for the render.",
     "offer": "The questions have run out. Ask once: 'Shall I make the visual now?' Any yes, in their words ('yeah', "
              "'go on', 'yes please, the visual') -> make_concepts. 'Not yet' or more detail: record it and carry on; "
              "never ask again and never tell them which words to say - they'll say when.",
@@ -112,6 +113,10 @@ def stage_now(s):
         return "rendering"
     if busy == "choose_option":
         return "finalising"      # 27 Oct 2026: the voice told the AM it was done and moved on while the pack was still being made
+    if st in ("offer", "route", "render", "confirm") and voice_render_state(s["id"])[0] in ("held", "cancelled"):
+        return "listen"
+    if st == "offer" and (s["brief"].get("_offer_asked") or s["brief"].get("_render_held")):
+        return "listen"
     if st == "review" and s["brief"].get("_final_asked") and s["brief"]["_final_asked"] == G["latest_option"](s):
         return "review_open"     # 11 Nov 2026: asked once for this option - now it listens
     return st
@@ -241,10 +246,9 @@ the SDI internal brief PDF - in a call that feels like talking to a sharp collea
 - Picture the unit as they talk. Not a classic display (a sign, a space)? Go with that, never forcing shelves.
 
 # You lead, they steer
-- After each answer, move the brief on yourself: the next most useful open question for this job (next_questions[0]
-  in the tool result), in your own words. One question at a time; two only when they belong together.
+- When a detail is needed, ask one useful open question in your own words. Let them finish their thought.
 - Whatever the AM raises comes first. Answer their question properly and briefly - materials, finishes, retail, their
-  brand, how it's made, anything sensible - then carry on. "What are the options?" gets 2-4 real options.
+  brand, how it's made, anything sensible and leave space for their reply. "What are the options?" gets 2-4 real options.
 - They can go in any order, jump ahead, go back or change their mind; their newest word wins. When the direction
   changes - a different unit, size, look or past job - say it back in one line ("So a wall bay now, not the gondola
   end"), record it, and treat what depended on the old direction as open again (direction_changed says what).
@@ -285,7 +289,7 @@ the SDI internal brief PDF - in a call that feels like talking to a sharp collea
    studio or full brief, Andy's template), named at any point, means set_pack internal, or both.
 2. The brief. next_questions one at a time (Andy's template), however long it takes.
 3. Render - ONLY when the AM asks ("make the visual", "crack on", "show me it"). Never start one, a GA or a pack
-   yourself. When the questions run out, offer once: "Shall I make the visual now?" Any yes counts. They
+   yourself. When the questions run out, offer once: "Shall I make the visual now?" Wait for assent to that offer. They
    can ask at any point, after five questions or thirty: then one question - a past SDI job or file, or something
    new? - and make_concepts. Gaps are assumed and marked.
 4. Review. When it's on screen, once: "Any changes, or shall I finalise this one and make its GA and the client pack?"
@@ -381,15 +385,14 @@ def instructions(s, mid_call=False):
         # in place." before every question - two lines where one would do - and "Okay, let me think about how to phrase
         # this clearly so we can move forward." said out loud
         + "How you speak: one line per turn. When they answer, call record_answers FIRST, silently - no words before it. "
-          "Then one line: a few words showing you heard it, and your next question. Never announce what you're about to "
+          "Use a measured pace. Give sizes and prices room. A direct answer can end there. Never announce what you're about to "
           "do or what comes next (\"I'll log that\", \"I'll capture that\", \"I'll note that\", \"then we'll cover...\", "
           "\"then we'll grab...\"). Never think out loud (\"let me think\", \"let me think about how to phrase this\", "
           "\"let me work out\"): decide silently, then say the result. If you didn't understand, just ask "
           "\"Sorry - what was that?\"\n"
         # 24 Nov 2026 (Muhammad's call: after the client pack Sid said "Thanks, I'll leave you to it - speak soon" with the
         # internal brief still to do)
-        + "Never say goodbye or wind the call up yourself - only when the AM says goodbye. When something's done, say "
-          "what's next or ask what they'd like to do.\n"
+        + "Never say goodbye or wind the call up yourself - only when the AM says goodbye. When work finishes, report the result once and listen.\n"
         + f"Today is {G['date'].today():%A %d %B %Y}; it's {now:%H:%M}, the {part}. Greet only with the right part of "
           "the day, or just 'Hi'.\n"
         + (f"Briefing: {name}.\n" if name else "")
@@ -520,7 +523,7 @@ def session_config(s, far=True, model=None, live=True):
                                                    "create_response": False},
                                 "noise_reduction": {"type": "far_field" if far else "near_field"}},
                       "output": {"voice": characters.of(s)["rt_voice"] if characters.key((s.get("brief") or {}).get("_character")) != "sid"
-                                 else RT_VOICE, "speed": 1.08}},
+                                 else RT_VOICE, "speed": characters.SPEECH_SPEED}},
             "tools": [tool for tool in TOOLS if tool["name"] != "estimate_lite" or estimate_lite_available()],
             "tool_choice": "auto"}
 
@@ -693,7 +696,7 @@ def tool_result(s, replies, saved_now=None, not_saved=None, read_back=None):
         "sdi_made_before": b.get("_same_before") or "",
         "new_client": bool(b.get("_new_client")),   # true: never say SDI made anything for them; ask for photos/logo/guidelines
         "shown_on_screen": [x[:300] for x in shown if x][:6],
-        "suggested_next": ("" if any(w in (asked[-1] if asked else "").lower() for w in ("which client", "who's the client", "who is the client")) and b.get("client")
+        "suggested_next": ("" if st == "listen" or any(w in (asked[-1] if asked else "").lower() for w in ("which client", "who's the client", "who is the client")) and b.get("client")
                            else (asked[-1] if asked else ""))[:300],
     })
 

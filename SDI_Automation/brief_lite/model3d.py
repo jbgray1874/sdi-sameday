@@ -27,6 +27,25 @@ def body_colour(brief):
     return "#F1F0EC"
 
 
+# Explicit component finishes in a brief can differ from the overall body colour.
+_FINISH = {"navy": "#203349", "forest green": "#294738", "dark green": "#294738", "green": "#437450",
+           "red": "#B63838", "blue": "#356594", "white": "#F4F4F2", "black": "#2B2B2B",
+           "birch": "#DBC39D", "oak": "#BA9468", "walnut": "#856648", "grey": "#939693",
+           "gray": "#939693", "charcoal": "#393B3B", "yellow": "#E3CE48"}
+_FINISH_TOKEN = r"(#[0-9a-f]{6}|\b(?:" + "|".join(_FINISH) + r")\b)"
+
+
+def component_finish(text, component, fallback):
+    """Use only an adjacent colour/material phrase, e.g. ‘navy sides’ or ‘header in white’."""
+    before = re.search(_FINISH_TOKEN + r"\s+(?:(?:painted|laminated|cabinet)\s+){0,2}(?:" + component + r")\b", text)
+    after = re.search(r"\b(?:" + component + r")\s+(?:in|finished in|painted)\s+" + _FINISH_TOKEN, text)
+    match = before or after
+    if not match:
+        return fallback
+    value = match.group(1)
+    return _FINISH.get(value, value)
+
+
 def shelf_heights(m, h):
     """Where each shelf's top sits, mm from the floor - the GA's own when it was read, else spaced as ga_draw spaces
     them (the first on the base of the open bay, the rest evenly up to the header)."""
@@ -68,6 +87,13 @@ def model(brief, accent="#F6D946", make_up=None):
         box(f"shelf {i + 1}", t, max(base, y - sh), sh, inner, sh, d - sh, body)
     if hd:                                                         # the header panel across the front, top of the unit
         box("header", t, h - hd, max(sh, d - 25), inner, hd, min(25.0, d - sh), acc)
+    finishes = " ".join(str(brief.get(k) or "") for k in ("materials", "colours_graphics")).lower()
+    component_patterns = {"left side": r"sides?|side panels?", "right side": r"sides?|side panels?",
+                          "shelf": r"shelves|shelf boards?", "header": r"header", "plinth": r"plinth",
+                          "back": r"back panel", "top": r"top panel"}
+    for part in parts:
+        key = "shelf" if part["name"].startswith("shelf ") else part["name"]
+        part["colour"] = component_finish(finishes, component_patterns[key], part["colour"])
     return {"size": [h, w, d], "parts": parts, "floor": bool(m.get("floor")),
             "from_ga": bool(m.get("from_ga")), "shelves": len(shelf_heights(m, h)),
             "header": int(hd), "plinth": int(base)}

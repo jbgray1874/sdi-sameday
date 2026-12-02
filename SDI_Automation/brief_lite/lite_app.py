@@ -149,6 +149,7 @@ def db():
         state TEXT, brief TEXT, refs TEXT, visuals TEXT, client_images TEXT, outcome TEXT);
     CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session TEXT, at TEXT, dir TEXT, text TEXT, media TEXT);
     CREATE TABLE IF NOT EXISTS voice_render_control (session TEXT PRIMARY KEY, state TEXT NOT NULL, token TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS voice_render_receipts (session TEXT, event TEXT, job TEXT NOT NULL, PRIMARY KEY(session, event));
     CREATE TABLE IF NOT EXISTS auto_estimates (session TEXT PRIMARY KEY, boot TEXT, rec TEXT);
     CREATE TABLE IF NOT EXISTS ai_calls (at TEXT, session TEXT, kind TEXT, cost REAL);
     CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT, created TEXT, phone TEXT);
@@ -412,14 +413,20 @@ def save_session(s):
         s["_loaded"] = json.loads(json.dumps(brief))
 
 
-def log_msg(sid, direction, text, media=None, voice_input=False):
-    con = db()
-    # to the millisecond, so two lines of a live call said in the same second stay in the order they were said
-    con.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)", (uuid.uuid4().hex, sid, datetime.now().isoformat(timespec="milliseconds"),
-                                                            direction, text, media))
-    state = update_voice_render_control(con, sid, text) if voice_input else None
-    con.commit(); con.close()
-    return state
+def log_msg(sid, direction, text, media=None, voice_input=False, item_id=None):
+    # Realtime can deliver the same item again after reconnecting. Log and interpret it in one transaction.
+    mid = uuid.uuid5(uuid.NAMESPACE_URL, f"sdilive:{sid}:{direction}:{item_id}").hex if item_id else uuid.uuid4().hex
+    with closing(db()) as con, con:
+        inserted = con.execute("INSERT INTO messages VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                               (mid, sid, datetime.now().isoformat(timespec="milliseconds"), direction, text, media))
+        if not inserted.rowcount:
+            return "duplicate"
+        if voice_input:
+            state = update_voice_render_control(con, sid, text, mid)
+            if item_id and state in ("ready", "used"):
+                token = con.execute("SELECT token FROM voice_render_control WHERE session=?", (sid,)).fetchone()[0]
+                con.execute("INSERT INTO voice_render_receipts VALUES (?, ?, ?)", (sid, "input:" + item_id, token.split(":")[-1]))
+            return state
 
 
 def history(sid, n=12):
@@ -1523,7 +1530,8 @@ def ballpark_for(s):
             quotes.append({"job": str(r.get("job_no")), "name": (r.get("name") or "")[:60], "unit_cost": e["unit_cost"],
                            "qty": e.get("qty"), "date": e.get("date") or r.get("last") or r.get("first"),
                            "material_cost": e.get("material_cost"), "labour_cost": e.get("labour_cost"),
-                           "materials": e.get("materials"), "processes": e.get("processes")})
+                           "materials": e.get("materials"), "processes": e.get("processes"),
+                           "why": "a visual reference with a recorded unit cost"})
     quotes = quotes[:4]
     try:                 # 24 Nov 2026: plus SDI's own estimates for the same kind of unit, most alike first
         import ai_estimate
@@ -1539,7 +1547,7 @@ def ballpark_for(s):
     except Exception as ex:                                  # noqa: BLE001
         print("similar estimates:", str(ex)[:120], flush=True)
     renders = [v for v in s.get("visuals", []) if v.get("kind") == "render"]
-    lab = (renders[-1].get("label") if renders else None) or "A"
+    lab = b.get("_est_for") or (renders[-1].get("label") if renders else None) or "A"
     band = ((b.get("_dirs") or {}).get(lab) or {}).get("cost", "") if isinstance(b.get("_dirs"), dict) else ""
     s["_quotes"] = quotes[:6]
     return ballpark.work_out(quotes[:6], ballpark._qty(b.get("volume_qty")), band)
@@ -1563,7 +1571,13 @@ def quick_estimate_for(s):
         except Exception:                                    # noqa: BLE001
             pass
         return "".join(getattr(x, "text", "") for x in r.content)
-    return ballpark.quick(b, s.get("_quotes") or [], ask, ballpark._qty(b.get("volume_qty")))
+    result = ballpark.quick(b, s.get("_quotes") or [], ask, ballpark._qty(b.get("volume_qty")))
+    if result:
+        result["label"] = (_est_render(s) or {}).get("label")
+        result["visual_jobs"] = list(dict.fromkeys(str(r["job_no"]) for r in s.get("refs") or [] if r.get("job_no")))
+        result["pricing_basis"] = ballpark.pricing_basis(result)
+        result["adjustment_summary"] = ballpark.adjustment_summary(result)
+    return result
 
 
 # 21 Nov 2026 (James: "what happens if the AM says an SDI estimate or an LLM estimate ... or a quick estimate? We should
@@ -1717,6 +1731,14 @@ def client_pack_settings():
     return {"markup": mk, "views": j.get("client_pack_views", True) is not False, "customer_markup": cm}
 
 
+def quick_for_option(s, label):
+    quick = s["brief"].get("_quick_estimate") or {}
+    if quick.get("label"):
+        return quick if quick["label"] == label else {}
+    labels = {v.get("label") or "A" for v in s.get("visuals", []) if v.get("kind") == "render"}
+    return quick if not labels or labels == {label} else {}
+
+
 def estimate_for_pack(s, label):
     """The estimate for this option that goes in the pack - the most thorough one done: Estimate Lite, then the agreed
     figure (the AI and past-jobs estimates weighed together, agreed.py), then the AI estimate, then past jobs.
@@ -1728,7 +1750,7 @@ def estimate_for_pack(s, label):
         rec = None
     if rec and rec.get("status") == "done" and (rec.get("label") or "A") == label and (rec.get("result") or {}).get("prices"):
         return {"kind": "lite", "prices": rec["result"]["prices"]}
-    auto = AUTO_EST.get(s["id"]) or {}
+    auto = auto_est_of(s["id"]) or {}
     g = auto.get("agreed") if auto.get("label") == label and auto.get("status") == "done" else None
     if g and g.get("prices"):          # 24 Nov 2026: the two estimates weighed together - the figure the client sees
         return {"kind": "agreed" if g.get("gap_pct") is not None else auto.get("kind") or "ai", "prices": g["prices"],
@@ -1741,7 +1763,7 @@ def estimate_for_pack(s, label):
         if auto.get("kind") == "ai":
             return {"kind": "ai", "prices": d["prices"], "split": d.get("split"), "setup_total": d.get("setup_total")}
         return {"kind": "quick", "prices": d["prices"]}
-    q = s["brief"].get("_quick_estimate") or {}
+    q = quick_for_option(s, label)
     if q.get("prices"):
         return {"kind": "quick", "prices": q["prices"]}
     return None
@@ -1993,7 +2015,7 @@ def model3d_for(s, label=None):
     look = BRAND_LOOK.get(_brand_slug(_named_brand(b) or b.get("client")))
     gas = [v for v in s.get("visuals") or [] if v.get("kind") == "technical" and v.get("make_up")
            and (not v.get("size") or v.get("size") == b.get("size"))]
-    ga = (next((v for v in reversed(gas) if label and v.get("from_option") == label), None) or (gas[-1] if gas else None))
+    ga = next((v for v in reversed(gas) if v.get("from_option") == label), None) if label else (gas[-1] if gas else None)
     return model3d.model(b, look[0] if look else "#F6D946", make_up=(ga or {}).get("make_up"))
 
 
@@ -2073,6 +2095,8 @@ def real3d_start(s, label, render_path):
                 s2["visuals"].append({"path": glb, "kind": "model3d", "from_option": label, "thumb": thumb,
                                       "at": datetime.now().isoformat(timespec="seconds")})
                 save_session(s2)
+                if s2["brief"].get("chosen_option") == label and s2["brief"].get("_issued_files"):
+                    file_pack(s2, glb, "textured model")
             rec.update(status="done", glb=glb, thumb=thumb)
             print(f"3d model {sid} option {label}: done in {time.time() - t0:.0f}s - {glb}", flush=True)
         except Exception as e:                               # noqa: BLE001
@@ -3741,7 +3765,7 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
     if t_override and "_voice_render_token" in t_override:
         # A job may have waited behind a briefing turn since it was accepted.
         state, token = voice_render_state(s["id"])
-        if token != t_override["_voice_render_token"] or state == "held":
+        if token != t_override["_voice_render_token"] or state != "used":
             ch.text("The earlier render request was superseded. I'll keep the brief up to date.")
             return ch, s
     if not record_only and t_override is None:
@@ -3853,6 +3877,16 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
     if me_ and str(b.get("account_manager") or "").strip().lower() in ("", "not known", "unknown", "don't know", "tbc") \
             and not upd.get("account_manager"):
         b["account_manager"] = me_
+    # A component request adds to the existing design. Preserve an explicit change of fixture type.
+    if b.get("unit_type") and re.match(r"^(?:a |the )?plinth\b", str(upd.get("unit_type") or ""), re.I):
+        said = _last_am_line(s["id"]) if t_override else text
+        if re.search(r"\b(add|include|fit|with|can (?:we|it) have)\b.{0,30}\bplinth\b", said or "", re.I) and not re.search(
+                r"\b(instead|replace|rather than|change (?:it|the unit) (?:to|into))\b", said, re.I):
+            upd.pop("unit_type")
+            component = re.search(r"\bplinth\b.*", said, re.I).group().strip(" .!?")
+            if component.casefold() not in str(b.get("other_notes") or "").casefold():
+                upd["other_notes"] = "; ".join(filter(None, (b.get("other_notes"), upd.get("other_notes"), component)))
+            t["updates"] = upd
     fill_for_role(s, b, upd)
     if me_ and t_override is None and re.match(r"^\W*(me|myself|it'?s me|that'?s me|i am( the contact)?)\W*$", text or "", re.I) \
             and ("customer_name" in (b.get("_asking") or []) or re.search(r"\bcustomer contact\b", _last_bot_line(s["id"]), re.I)):
@@ -4661,7 +4695,6 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
         out = (b.get("output") or "").lower()
         want_ga = "ga" in out.split() or "technical" in out or not out or bool(ga_for(s, label))
         ga = ga_for(s, label) if want_ga else None
-        import pdf_pack
         b["chosen_option"] = label
         hd = chosen.get("hd_path") and os.path.exists(chosen["hd_path"])
         # 4 Nov 2026 (Muhammad): 'I like this render -> give me the client pack', not a 90 s wait for an HD redraw first
@@ -4705,10 +4738,6 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
                 ch.image(hp, f"Option {label} - client-ready", role="hd", label=label)
             hd = bool(hp)
         shown = next((x for x in reversed(s["visuals"]) if x.get("path") == chosen.get("hd_path")), chosen) if hd else chosen
-        sig = f"{shown.get('path')}|{(ga or {}).get('path')}"
-        if b.get("_sheet_sig") == sig and b.get("_sheet_pdf") and os.path.exists(b["_sheet_pdf"]):   # asked twice: one pack
-            ch.text(f"The client pack for Option {label} is already in the chat above ↑ - anything else?")
-            return ch, s
         if tv:
             tv.join(200)
             for k_, pth, _why in (views_out.get("r") or []):
@@ -4726,35 +4755,42 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
         except Exception:                                    # noqa: BLE001
             m3_ = None
         pack_markup_ = pack_cfg["customer_markup"] if b.get("_price_for") == "customer" else None
-        sheet = pdf_pack.client_sheet(s, [shown] + ([ga] if ga else []), OUT, estimate=est_,
-                                      markup_pct=pack_markup_, story=(b.get("_dirs") or {}).get(label)
-                                      if isinstance(b.get("_dirs"), dict) else None, model=m3_)
-        # 21 Nov 2026 (James: "don't want that on a client statement ... leave the estimate as is"): no budget page -
-        # the estimate stays internal, in the chat; the pack's budget page exists only if a markup is ever set
-        save_session(s)
-        b["_sheet_sig"], b["_sheet_pdf"] = sig, sheet
-        file_pack(s, sheet, "client pack")
-        auto_ = AUTO_EST.get(s["id"]) or {}               # 24 Nov 2026: and the estimate on SDI's own sheet, beside it
+        import pack_issue
+        import tempfile
+        detail = estimate_detail_for(s, wait_s=None)
+        issue = pack_issue.inputs(s, label, shown, ga, m3_, est_, detail, pack_markup_)
+        sig = pack_issue.revision(issue)
+        files = b.get("_issued_files") or {}
+        reused = sig == b.get("_sheet_sig") and files and all(os.path.isfile(p) for p in files.values())
+        if not reused:
+            folder = tempfile.mkdtemp(prefix=f"issue-{sig}-", dir=OUT)
+            files = pack_issue.build(s, issue, shown, ga, folder)
+            b.update(_sheet_sig=sig, _sheet_pdf=files["client pack"], _issued_files=files)
+            save_session(s)
+        for what, path in files.items():
+            file_pack(s, path, what)
+        auto_ = auto_est_of(s["id"]) or {}
         if auto_.get("label") == label and (auto_.get("data") or {}).get("workbook"):
             file_pack(s, auto_["data"]["workbook"], "SDI estimate sheet")
-        save_session(s)
-        ch.document(sheet, f"Option {label} client pack - the concept, specification, views, sizes"
-                    + (", indicative budget" if est_ and pack_markup_ is not None else "")
-                    + " and next steps - ready to send the client for approval", role="sheet")
-        if est_ and pack_markup_ is not None and convo.pack_of(b) not in ("both", "internal"):
-            # 23 Nov 2026 (James: "two documents - one for SDI and one for the client"): SDI's own pricing, beside the pack.
-            # 25 Nov 2026 (Muhammad: "the internal pack appears twice"): with the internal brief too, the cost, markup and
-            # customer price are its estimate page - one internal document, not two
-            try:
-                det_ = estimate_detail_for(s, wait_s=5)
-                sdi_ = pdf_pack.price_sheet(s, est_, det_, pack_markup_, OUT, label)
-                file_pack(s, sdi_, "SDI pricing")
-                if sdi_:
-                    ch.document(sdi_, f"SDI internal pricing - Option {label}: the cost, the {pack_markup_:g}% markup and "
-                                      "the customer price on the client pack. For SDI only - never send to the client.",
-                                role="internal_price")
-            except Exception as e:                       # noqa: BLE001
-                print(f"pricing sheet {s['id']}: {type(e).__name__}: {str(e)[:160]}", flush=True)
+        textured = real3d_for(s, label)
+        if textured:
+            file_pack(s, textured["glb"], "textured model")
+        if detail and detail.get("kind") == "lite":
+            file_pack(s, (detail["data"].get("result") or {}).get("workbook"), "SDI engine workbook")
+        con = db()
+        try:
+            clip = con.execute("SELECT media FROM messages WHERE session=? AND text=? AND media IS NOT NULL "
+                               "ORDER BY rowid DESC LIMIT 1", (s["id"], f"Turntable - Option {label} (6 seconds)")).fetchone()
+        finally:
+            con.close()
+        if clip:
+            file_pack(s, clip[0], "turntable")
+        if reused:
+            ch.text(f"The current presentation for Option {label} is already in this chat.")
+            return ch, s
+        ch.document(files["client pack"], f"Option {label} | Client concept presentation", role="sheet")
+        if not getattr(ch, "number", None):
+            ch.document(files["internal costing"], f"SDI internal | Option {label} costing review", role="internal_price")
         try:             # 21 Nov 2026: and its estimate, every time - worked out in the background, shown when ready
             auto_estimate_start(s, label)
             ch.flush()
@@ -4764,26 +4800,19 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
         if ga_card:      # the GA on its own, after the pack - to look at closely or change its sizes
             ch.image(ga_card, f"Concept GA of Option {label} - {b.get('size')} as briefed. Parts are named from the concept; "
                               "not for manufacture.", role="option", label="GA", kind="technical", from_option=label)
-            try:         # 21 Nov 2026: and the same sizes in 3D, to turn round - free, made from the brief
-                m3 = model3d_for(s, label)
-                if m3:
-                    r3 = (REAL3D.get(s["id"]) or {}) if (REAL3D.get(s["id"]) or {}).get("label") == label else {}
-                    ch.model3d(m3, f"Option {label} in 3D at {b.get('size')} - drag it to turn it." + (
-                        " The real 3D model of the design appears here in a couple of minutes." if r3.get("status") == "running"
-                        else ""), label=label)
-            except Exception as e:
-                print("! 3D model failed:", str(e)[:160], flush=True)
+        if m3_:
+            ch.model3d(m3_, f"Option {label} scale model at {b.get('size')} - drag to rotate.", label=label)
         if b.get("_flow"):           # the client pack is done; "both" goes straight on to the internal pack
             b["_client_done"] = 1
             save_session(s)
             if convo.pack_of(b) == "both":
                 left = len(convo.plan(b))
-                return convo.ask_next(s, ch, ack="That's the client pack ✓ - the render, its GA and the one-page sheet." + (
+                return convo.ask_next(s, ch, ack="That's the client pack ✓ - the render, its GA and the concept presentation." + (
                     (f" Now the SDI internal brief - {left} question{'s' if left != 1 else ''}, one at a time. If you only wanted "
                      "the client pack, just say." if b.get("_pack_assumed") else
                      f" Now the SDI internal brief pack - {left} question{'s' if left != 1 else ''}, one at a time; \"don't know\" "
                      "is fine.") if left else ""))
-            ch.text("That's the client pack ✓ - the render, its GA and the one-page client sheet, ready to send. Say \"internal "
+            ch.text("That's the client pack ✓ - the render, its GA and the client presentation, ready to send. Say \"internal "
                     "pack\" any time if you want the full SDI brief too.")
             return ch, s
         if b.get("_no_more_q"):
@@ -4791,8 +4820,8 @@ def handle(number, name, text, image_path=None, voice=False, ch=None, new=False,
             return ch, s
         left = len(convo.plan(b))
         if not left:
-            return convo.finish_brief(s, ch, "That's the one-page sheet to send the client.")
-        return convo.ask_next(s, ch, ack=("That's the one-page sheet to send the client." + ("" if ga else " Say \"GA\" any time for the technical drawing.")
+            return convo.finish_brief(s, ch, "That's the presentation to send the client.")
+        return convo.ask_next(s, ch, ack=("That's the presentation to send the client." + ("" if ga else " Say \"GA\" any time for the technical drawing.")
                                            + f" Now the full brief, so nothing's missing - {left} questions to go."))
 
     if intent == "more_options" and not missing and renders:
@@ -5165,7 +5194,28 @@ HOLD = re.compile(r"\b(hold (it |that |fire |the (render|visual|picture|drawing)
 
 def holds_visual(text):
     text = text or ""
-    return bool((HOLD.search(text) and not GO_NOW.search(text)) or declines_visual(text) or VOICE_HOLD.fullmatch(text))
+    return bool((HOLD.search(text) and not GO_NOW.search(text)) or declines_visual(text) or VOICE_HOLD.fullmatch(text)
+                or DEFER_RENDER.search(text) or CANCEL_OFFER.search(text)
+                or (PRICE_REQUEST.search(text) and not (accepts_visual_offer(text) or EXPLICIT_DRAW.search(text))))
+
+
+CANCEL_OFFER = re.compile(r"\b(?:forget (?:it|that|the visual)|never\s?mind|cancel (?:it|that|the (?:visual|render)))\b", re.I)
+DEFER_RENDER = re.compile(
+    r"\b(?:pric\w*|cost\w*|estimat\w*|quot\w*)\b[^.!?]{0,50}\b(?:first|before (?:you |we |the )?(?:draw|render|visual))\b|"
+    r"\bfirst\b[^.!?]{0,40}\b(?:price|cost|estimate|quote)\b", re.I)
+PRICE_REQUEST = re.compile(
+    r"\bhow much\b|\b(?:what|how|can|could|would|show|tell|give|see|get)\b[^.!?]{0,65}"
+    r"\b(?:costs?|pricing|prices?|estimates?|quotes?)\b|^\W*(?:please\s+)?(?:price|cost|estimate|quote) (?:it|this|that)\b", re.I)
+EXPLICIT_DRAW = re.compile(r"\b(?:make|draw|create|generate|show me) (?:me )?(?:(?:a|the|that) )?"
+                           r"(?:visual|render|concept|picture)\b", re.I)
+
+
+def accepts_visual_offer(text):
+    """A short affirmative answer, or assent attached to the picture itself in a longer reply."""
+    return bool(re.fullmatch(r"[\W]*(?:(?:uh|ok(?:ay)?|well|so)[\W]+)*(?:yes|yeah|yep|yup|sure|go on|go ahead|"
+                             r"do it|go for it|please do)(?:[\W]+(?:please|then|go on|do it))*[\W]*", text, re.I)
+                or re.search(r"\b(?:yes|yeah|yep|yup|sure)[,\s]+(?:please[,\s]+)?(?:the |a )?"
+                             r"(?:visual|render|picture|concept)\b", text, re.I))
 
 
 def start_decision(lines, b=None, offered=False):
@@ -5175,13 +5225,9 @@ def start_decision(lines, b=None, offered=False):
             return "hold"
         if VOICE_RESUME.fullmatch(x or ""):          # a plain "go ahead" after a hold is the go-ahead (29 Nov 2026)
             return "ask"
-        if asks_for_visual(x, b if i == 0 else None) or client_pack_asked(x):
+        if asks_for_visual(x) or client_pack_asked(x):
             return "ask"
-        if i == 0 and offered and CONFIRM_YES.search(x) and not NOT_YET.search(x):
-            return "ask"
-        # 1 Dec 2026: "please, fine, yeah, visual" straight after the offer - a yes and the picture word, said anywhere
-        if i == 0 and offered and re.search(r"\b(yes|yeah|yep|yup|please|go on|sure)\b", x or "", re.I) \
-                and re.search(r"\b(visual|render|picture|concept|draw|it)\b", x or "", re.I) and not NOT_YET.search(x or ""):
+        if i == 0 and offered and accepts_visual_offer(x or ""):
             return "ask"
     return None
 
@@ -5220,7 +5266,7 @@ def declines_visual(text):
 def asks_for_visual(text, b=None):
     """Did the AM ask, in these words, for something to be drawn? A plain yes counts only straight after the offer."""
     text = text or ""
-    if declines_visual(text):
+    if holds_visual(text):
         return False
     asked = RENDER_REQUEST.search(text) and not ABOUT_RENDER.search(text)
     # 25 Nov 2026 (Matt said "not yet", then "New design" to "a repeat of 11367, or a new design?" - and it drew): "new
@@ -5229,8 +5275,7 @@ def asks_for_visual(text, b=None):
             or re.search(r"\b(make|draw|do|give|show|create|generate|want|need|let'?s (see|have|do))\b.{0,15}\bnew "
                          r"(render|visual|concept|design|option)s?\b", text, re.I):
         return True
-    return bool(b and b.get("_offer_asked") and not b.get("_render_asked") and CONFIRM_YES.search(text)
-                and not NOT_YET.search(text))
+    return bool(b and b.get("_offer_asked") and not b.get("_render_asked") and accepts_visual_offer(text))
 
 
 TYPICAL_SIZE = [(r"gondola", "2000 x 1330 x 450 mm"), (r"wall ?bay|bay", "2100 x 1250 x 450 mm"), (r"fsdu|floor", "1600 x 600 x 400 mm"),
@@ -5304,12 +5349,25 @@ def file_pack(s, path, what):
     folder = os.path.join(root, f"{clean_(b.get('client')) or 'Client'} - "
                                 f"{clean_(b.get('project_name') or b.get('unit_type')) or 'Concept'} ({s['id']})")
 
+    if b.get("_sheet_sig") and re.fullmatch(r"[0-9a-f]{20}", str(b["_sheet_sig"])):
+        folder = os.path.join(folder, "issue-" + b["_sheet_sig"])
+    audience = "Client" if what in ("client pack", "scale model", "textured model", "turntable") else "Internal"
+    folder = os.path.join(folder, audience)
+
     def go():
         import shutil
         try:
             os.makedirs(folder, exist_ok=True)
             dst = os.path.join(folder, os.path.basename(path))
-            shutil.copy2(path, dst)
+            import tempfile
+            fd, staging = tempfile.mkstemp(dir=folder)
+            os.close(fd)
+            try:
+                shutil.copy2(path, staging)
+                os.replace(staging, dst)
+            finally:
+                if os.path.exists(staging):
+                    os.unlink(staging)
             print(f"filed {s['id']} {what}: {dst}", flush=True)
         except Exception as e:                               # noqa: BLE001
             print(f"filing FAILED {s['id']} {what}: {type(e).__name__}: {str(e)[:200]} (folder {folder})", flush=True)
@@ -5334,23 +5392,23 @@ def estimate_detail_for(s, wait_s=75):
         if rec and rec.get("status") == "done" and (rec.get("label") or "A") == label and (rec.get("result") or {}).get("prices"):
             return {"kind": "lite", "label": label, "data": rec}
         ai = b.get("_ai_estimate") or {}
-        auto = AUTO_EST.get(s["id"]) or {}
+        auto = auto_est_of(s["id"]) or {}
         auto_ok = auto.get("label") == label and auto.get("status") == "done" and (auto.get("data") or {}).get("prices")
         ag = auto.get("agreed") if auto_ok else None
         if auto_ok and auto.get("kind") == "ai":         # 24 Nov 2026: the automatic pair, with the figure agreed from them
             return {"kind": "ai", "label": label, "data": auto["data"], "check": auto.get("quick"), "agreed": ag}
         if ai.get("label") == label and ai.get("prices"):
             return {"kind": "ai", "label": label, "data": ai,
-                    "check": auto.get("quick") if auto.get("label") == label else b.get("_quick_estimate")}
+                    "check": auto.get("quick") if auto.get("label") == label else quick_for_option(s, label)}
         if auto_ok:
             return {"kind": auto.get("kind") or "quick", "label": label, "data": auto["data"],
                     "check": auto.get("quick") if auto.get("kind") == "ai" else None, "agreed": ag}
-        q = b.get("_quick_estimate") or {}
+        q = quick_for_option(s, label) or {}
         if q.get("prices"):
             return {"kind": "quick", "label": label, "data": q}
         return None
     got = done()
-    if got:
+    if got or wait_s is None:
         return got
     try:
         if renders:
@@ -5383,6 +5441,7 @@ def build_pdf(s):
           "NONE (no past job close enough and the AI estimate gave nothing)"), flush=True)
     path = pdf_pack.build(s, FIELDS, SECTIONS, OUT, estimate=est)
     file_pack(s, path, "internal brief")
+    file_pack(s, path[:-4] + ".json", "internal brief data")
     return path
 
 
@@ -5439,10 +5498,12 @@ def _url(p):
 
 def _start_turn(who, name, text, image_path=None, new=False, t_override=None, lock=True, sid=None, project=None, quiet=False):
     """Run one turn in the background so the page can show each reply as it arrives (concepts take a minute)."""
-    jid = uuid.uuid4().hex[:12]
+    grant = (t_override or {}).get("_voice_render_token")
+    jid = grant.split(":")[-1] if grant else uuid.uuid4().hex[:12]
     ch = Channel("pending")
     ch.quiet = quiet
-    JOBS[jid] = {"ch": ch, "done": False, "session": None, "brief": {}, "error": None}
+    job = {"ch": ch, "done": False, "session": None, "brief": {}, "error": None}
+    JOBS[jid] = job
 
     def run():
         t0 = time.time()
@@ -5451,22 +5512,22 @@ def _start_turn(who, name, text, image_path=None, new=False, t_override=None, lo
                 with chat_lock(sid or who):
                     waited = time.time() - t0
                     if waited > 5:    # only behind this chat's own last turn now (5 Nov 2026)
-                        print(f"turn {sid or who} {JOBS[jid].get('tool') or 'turn'}: waited {waited:.0f}s behind this "
+                        print(f"turn {sid or who} {job.get('tool') or 'turn'}: waited {waited:.0f}s behind this "
                               "chat's last turn", flush=True)
                     _, s = handle(who, name, text, image_path=image_path, ch=ch, new=new, t_override=t_override, sid=sid, project=project)
             else:   # live voice answers: no AI call, never wait behind a slow concept turn
                 _, s = handle(who, name, text, image_path=image_path, ch=ch, new=new, t_override=t_override, sid=sid, project=project)
-            JOBS[jid].update(session=s["id"], brief=s["brief"])
+            job.update(session=s["id"], brief=s["brief"])
             took = time.time() - t0
             if took > (150 if lock else 8):
-                print(f"turn {s['id']} {JOBS[jid].get('tool') or 'turn'}: took {took:.0f}s", flush=True)
+                print(f"turn {s['id']} {job.get('tool') or 'turn'}: took {took:.0f}s", flush=True)
         except Exception as e:
-            JOBS[jid]["error"] = str(e)[:300]
+            job["error"] = str(e)[:300]
             ch.out.append({"type": "text", "text": "Today's AI budget for SDI Live is used up, so I've stopped - nothing more will be "
                            "spent today. Ask Muhammad to raise the limit if you need more." if isinstance(e, BudgetStop) else
                            f"Sorry - something went wrong ({str(e)[:150]})."})
         finally:
-            JOBS[jid]["done"] = True
+            job["done"] = True
     start_brief_worker(run)
     return jid
 
@@ -5502,6 +5563,7 @@ def api_rt_session():
     if js.get("character"):
         import characters
         s["brief"]["_character"] = characters.key(js["character"])
+        PENDING_CHARACTER.pop(s["number"], None)
         save_session(s)
     if not s["brief"].get("briefing_date"):
         s["brief"]["briefing_date"] = f"{date.today():%a %d %b %Y}"
@@ -5545,40 +5607,59 @@ def voice_render_state(sid):
         return tuple(row) if row else ("", "")
 
 
-def update_voice_render_control(con, sid, text):
-    """The incoming transcript and its change of permission commit together."""
-    if holds_visual(text):
-        con.execute("INSERT OR REPLACE INTO voice_render_control VALUES (?, 'held', ?)", (sid, uuid.uuid4().hex))
-        return "held"
-    row = con.execute("SELECT state FROM voice_render_control WHERE session=?", (sid,)).fetchone()
-    # 1 Dec 2026 (James's test): Sid asked "Shall I make the visual now?", James said "yeah, visual", then asked about the
-    # estimate - and by the time the voice tried to draw, the newest line was no longer the yes, so it was refused and
-    # Sid told him to say "make the visual" plainly. A yes to the offer is the go-ahead the moment it is said.
-    last = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC LIMIT 1",
-                       (sid,)).fetchone()
-    offered = bool(last and OFFERED_VISUAL.search(last[0] or ""))
-    decision = start_decision([text], offered=offered)
-    if not row:
-        if decision == "ask":
-            con.execute("INSERT OR REPLACE INTO voice_render_control VALUES (?, 'ready', ?)", (sid, uuid.uuid4().hex))
-            return "ready"
-        return ""
-    state = row[0]
-    resume = VOICE_RESUME.fullmatch(text)
-    # A retry of the same "go ahead" cannot authorise a second start.
-    if (state == "held" and resume) or (state in ("held", "used") and decision == "ask" and not resume):
-        con.execute("UPDATE voice_render_control SET state='ready', token=? WHERE session=?", (uuid.uuid4().hex, sid))
-        return "ready"
+def update_voice_render_control(con, sid, text, mid):
+    """Bind a contextual yes to the saved offer; a reconnect is the same brief and the same permission."""
+    last = con.execute("SELECT id, text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL "
+                       "ORDER BY at DESC, rowid DESC LIMIT 1", (sid,)).fetchone()
+    offer = last["id"] if last and OFFERED_VISUAL.search(last["text"]) else None
+    row = con.execute("SELECT state, token FROM voice_render_control WHERE session=?", (sid,)).fetchone()
+    state, token = tuple(row) if row else ("", "")
+    additive_price = (state == "ready" and PRICE_REQUEST.search(text) and re.search(r"\b(?:as well|also|too)\b", text, re.I)
+                      and not (HOLD.search(text) or DEFER_RENDER.search(text) or CANCEL_OFFER.search(text)))
+    if additive_price:
+        return state
+    if holds_visual(text) or (offer and NOT_YET.search(text)):
+        state, token = ("cancelled" if CANCEL_OFFER.search(text) else "held"), offer or mid
+    elif state == "cancelled" and not (asks_for_visual(text) or NEW_OPTION_REQUEST.search(text) or
+                                       (offer and token != offer and accepts_visual_offer(text))):
+        return state
+    elif state == "used":
+        # A second "yeah, visual" is still the same first render, even with a new audio item ID.
+        if not NEW_OPTION_REQUEST.search(text):
+            return state
+        state, token = "ready", mid
+    elif state == "ready":
+        return state
+    elif start_decision([text], offered=bool(offer and token != offer)) == "ask" or NEW_OPTION_REQUEST.search(text):
+        state, token = "ready", mid if NEW_OPTION_REQUEST.search(text) else offer or mid
+    else:
+        return state
+    con.execute("INSERT OR REPLACE INTO voice_render_control VALUES (?, ?, ?)", (sid, state, token))
     return state
 
 
+NEW_OPTION_REQUEST = re.compile(r"^\W*(?:(?:yes|yeah|ok|please|and)[,\s]+)*(?:(?:can|could) (?:you|we) )?"
+                                r"(?:(?:make|draw|show|give|get|have|try|generate) (?:me |us )?)?"
+                                r"(?:another|one more|a new|a different) (?:option|concept|render|visual|design|one)"
+                                r"(?:\s+(?:please|now|for (?:me|us)|with\s+.+|in\s+.+))*[.!?,\s]*$", re.I)
+
+
 def voice_render_note(state):
+    if state == "cancelled":
+        return "The AM cancelled the render offer. Wait for a fresh request."
     if state == "held":
         return "The AM has put the render on hold. Keep recording brief details. Wait for the AM to say go ahead."
     return "That render instruction has already been used. Check the existing turn for its result."
 
 
-def start_voice_turn(s, kind, text, turn, lock):
+def render_receipt(sid, event):
+    with closing(db()) as con:
+        row = con.execute("SELECT r.job FROM voice_render_receipts r JOIN voice_render_receipts j "
+                          "ON j.session=r.session AND j.event='job:' || r.job WHERE r.session=? AND r.event=?", (sid, event)).fetchone()
+        return row[0] if row else None
+
+
+def start_voice_turn(s, kind, text, turn, lock, call_id=None):
     """Both voice entry points compete for the same single-use resume instruction."""
     sid = s["id"]
     token = ""
@@ -5586,16 +5667,30 @@ def start_voice_turn(s, kind, text, turn, lock):
         with closing(db()) as con, con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT state, token FROM voice_render_control WHERE session=?", (sid,)).fetchone()
+            if call_id:
+                retry = con.execute("SELECT job FROM voice_render_receipts WHERE session=? AND event=?", (sid, "call:" + call_id)).fetchone()
+                if retry:
+                    return retry[0], voice_render_note("used")
             if row:
-                lost = row["state"] == "used" and kind == "make_concepts" and not str(row["token"]).startswith(BOOT + ":")
+                lost = row["state"] == "used" and kind == "make_concepts" and not str(row["token"]).startswith(BOOT + ":") and not any(v.get("kind") == "render" for v in s["visuals"])
                 if row["state"] == "ready" or lost:
                     # 29 Nov 2026: the start is stamped with this process; one stamped by an earlier process was cut off by
                     # a restart before it could draw, so the go-ahead still stands - once
                     token = BOOT + ":" + str(row["token"]).split(":")[-1]
                     con.execute("UPDATE voice_render_control SET state='used', token=? WHERE session=?", (token, sid))
-                elif row["state"] == "held" or kind == "make_concepts":
-                    # "used" stops a repeat of the same go-ahead; a later "another option" is a new request (29 Nov 2026)
-                    return None, voice_render_note(row["state"])
+                else:
+                    return (row["token"].split(":")[-1] if row["state"] == "used" else None), voice_render_note(row["state"])
+            else:
+                # Older sessions can have a pending request only in the brief or message history.
+                # Claim it too, so two concurrent tool calls cannot both launch the first render.
+                token = BOOT + ":" + uuid.uuid4().hex
+                con.execute("INSERT INTO voice_render_control VALUES (?, 'used', ?)", (sid, token))
+            jid = token.split(":")[-1]
+            fresh = con.execute("INSERT OR IGNORE INTO voice_render_receipts VALUES (?, ?, ?)", (sid, "job:" + jid, jid))
+            if call_id:
+                con.execute("INSERT OR IGNORE INTO voice_render_receipts VALUES (?, ?, ?)", (sid, "call:" + call_id, jid))
+            if not fresh.rowcount and not (row and lost):
+                return jid, voice_render_note("used")
         if token:
             turn = {**turn, "_voice_render_token": token}
     try:
@@ -5604,6 +5699,8 @@ def start_voice_turn(s, kind, text, turn, lock):
     except Exception:
         if token:
             with closing(db()) as con, con:
+                con.execute("DELETE FROM voice_render_receipts WHERE session=? AND job=? AND (event LIKE 'job:%' OR event LIKE 'call:%')",
+                            (sid, token.split(":")[-1]))
                 con.execute("UPDATE voice_render_control SET state='ready' WHERE session=? AND token=? AND state='used'",
                             (sid, token))
         raise
@@ -5627,13 +5724,30 @@ def api_rt_tool():
     except ValueError:
         args = {}
     text, t = rt.tool_intent(js.get("name"), args)
+    if js.get("name") == "more_options" and NEW_OPTION_REQUEST.search(_last_am_line(s["id"]) or ""):
+        t["n_options"] = 1
     render_tool = js.get("name") in ("make_concepts", "more_options")
+    call_id = str(js.get("call_id") or "")[:256]
+    if render_tool and call_id:
+        previous = render_receipt(s["id"], "call:" + call_id)
+        if previous:
+            return jsonify({"slow": False, "output": json.dumps({"note": voice_render_note("used"), "existing_turn": previous})})
     if render_tool or js.get("name") in ("change_option", "show_views"):
-        render_state, _ = voice_render_state(s["id"])
-        render_token = voice_render_state(s["id"])[1]
-        lost_start = render_state == "used" and not str(render_token).startswith(BOOT + ":")
-        if render_state == "held" or (js.get("name") == "make_concepts" and render_state == "used" and not lost_start):
-            return jsonify({"slow": False, "output": _said(json.dumps({"note": voice_render_note(render_state)}))})
+        render_state, render_token = voice_render_state(s["id"])
+        lost_start = (render_state == "used" and not str(render_token).startswith(BOOT + ":")
+                      and not any(v.get("kind") == "render" for v in s["visuals"]))
+        if render_state in ("held", "cancelled") or (render_tool and render_state == "used" and not (lost_start and js.get("name") == "make_concepts")):
+            result = {"note": voice_render_note(render_state)}
+            if render_state == "used" and not lost_start:
+                existing = render_token.split(":")[-1]
+                if call_id:
+                    with closing(db()) as con, con:
+                        con.execute("INSERT OR IGNORE INTO voice_render_receipts VALUES (?, ?, ?)",
+                                    (s["id"], "call:" + call_id, existing))
+                        existing = con.execute("SELECT job FROM voice_render_receipts WHERE session=? AND event=?",
+                                               (s["id"], "call:" + call_id)).fetchone()[0]
+                result["existing_turn"] = existing
+            return jsonify({"slow": False, "output": _said(json.dumps(result))})
         if render_state == "ready" and render_tool:
             s["brief"].pop("_render_held", None)
             s["brief"]["_render_asked"] = 1
@@ -5680,7 +5794,7 @@ def api_rt_tool():
         return jsonify({"slow": False, "output": _said(json.dumps({"error": (
                 f"Not drawn: the AM hasn't asked for a visual (their last words: \"{last_[:80]}\"). Never start one "
                 "yourself. Carry on with the brief. Any clear yes or ask, in their own words, is enough - never tell the AM "
-                "which words to say. If you're unsure they meant now, ask once: 'Shall I draw it now?'")}))})
+                "which words to say. Record the detail and wait for them.")}))})
     if js.get("name") == "ai_estimate":
         import ai_estimate as ae_
         e, why = ai_estimate_for(s)
@@ -5717,9 +5831,8 @@ def api_rt_tool():
         if q:
             log_msg(s["id"], "out", bp_.say_quick(q))
             return jsonify({"slow": False, "quick_estimate": q, "output": _said(json.dumps({"say": bp_.say_quick(q), "note": (
-                "Say it in your own words: internal only, never for the client; the past job it started from and the main "
-                "adjustments and how sure it is. "
-                "The card with every adjustment is on screen.")}))})
+                "Give the internal unit cost, quantity basis and source job first. If quantity or comparison is unknown, "
+                "say so plainly. Pause. Leave the visual references and workings on the card unless asked.")}))})
         bp = ballpark_for(s)
         if not bp:
             return jsonify({"slow": False, "output": _said(json.dumps({"none": True, "say": (
@@ -5963,9 +6076,9 @@ def api_rt_tool():
         # Brief Lite already started it from what the AM said - don't do it twice
         return jsonify({"slow": False, "output": json.dumps({"note": f"Already on it ({RT_BUSY[s['id']]}) - it appears on screen "
                                                                        "shortly. Just tell the AM it's coming and carry on."})})
-    jid, note = start_voice_turn(s, js.get("name"), text, t, lock=js.get("name") in rt.SLOW)
+    jid, note = start_voice_turn(s, js.get("name"), text, t, lock=js.get("name") in rt.SLOW, call_id=call_id)
     if note:
-        return jsonify({"slow": False, "output": _said(json.dumps({"note": note}))})
+        return jsonify({"slow": False, "output": _said(json.dumps({"note": note, "existing_turn": jid}))})
     if js.get("name") in ("make_concepts", "show_past_work", "more_options", "change_option", "choose_option", "show_views"):
         _busy_until_done(s["id"], js.get("name"), jid)
     JOBS[jid]["n_renders"] = sum(1 for v in s["visuals"] if v.get("kind") == "render")   # 29 Oct: was a render really made?
@@ -6062,8 +6175,13 @@ def api_rt_log():
         return jsonify({"ok": False}), 400
     if js.get("role") != "assistant" and hint_echo(text, s["id"]):
         return jsonify({"ok": True, "ignored": "transcriber echo"})
+    item_id = str(js.get("item_id") or "")[:256]
     if js.get("role") == "assistant":
-        log_msg(s["id"], "out", text)
+        if log_msg(s["id"], "out", text, item_id=item_id) == "duplicate":
+            return jsonify({"ok": True, "ignored": "duplicate transcript"})
+        if OFFERED_VISUAL.search(text) and not s["brief"].get("_offer_asked"):
+            s["brief"]["_offer_asked"] = 1
+            save_session(s)
         if convo.stage(s) == "pack" and re.search(r"\bpacks?\b", text, re.I) and re.search(r"\?", text):
             s["brief"]["_pack_asked"] = 1     # the voice asked it: once is enough - not answered = both (convo.stage)
             save_session(s)
@@ -6088,7 +6206,14 @@ def api_rt_log():
             save_session(s)
         return jsonify({"ok": True})
 
-    render_state = log_msg(s["id"], "in", text, voice_input=True)
+    existing = None
+    render_state = log_msg(s["id"], "in", text, voice_input=True, item_id=item_id)
+    if render_state in ("duplicate", "used"):
+        state, token = voice_render_state(s["id"])
+        existing = token.split(":")[-1] if state == "used" and token.startswith(BOOT + ":") else None
+        if render_state == "duplicate":
+            existing = render_receipt(s["id"], "input:" + item_id)
+            return jsonify({"ok": True, "ignored": "duplicate transcript", "existing_turn": existing})
     craft.heard("showroom", who_of(s), s["id"], text)
     if text and not re.search(r"\b(stop|cancel|hold on|wait)\b", text, re.I) and time.time() - STOP_RENDERS.get(s["id"], 0) > 5:
         STOP_RENDERS.pop(s["id"], None)   # the AM has moved on after a Stop - it applies to what was being made, not forever
@@ -6099,7 +6224,7 @@ def api_rt_log():
                    voice=True, record_only=True)
         except Exception as e:
             print("! live-call record failed:", str(e)[:160])
-    if render_state == "held":
+    if render_state in ("held", "cancelled"):
         # The next spoken "go ahead" may immediately dispatch the render with this answer.
         run()
     else:
@@ -6114,7 +6239,8 @@ def api_rt_log():
     elif b.get("client") and PAST_Q.search(text):
         kind, t = "show_past", {"updates": {}, "intent": "show_past", "reply": ""}
     elif b.get("client") and b.get("output") != "Brief only" and not any(v.get("kind") == "render" for v in s["visuals"]) \
-            and not ref_pending(b) and (render_state == "ready" and VOICE_RESUME.fullmatch(text) or
+            and not ref_pending(b) and (render_state == "ready" and (VOICE_RESUME.fullmatch(text) or
+                 b.get("_render_q_done") and accepts_visual_offer(text) and _voice_offered_visual(s["id"])) or
                  asks_for_visual(text, b) and (ASSUME.search(text) or b.get("_assume"))) \
             and (not b.get("_flow") or (convo.pack_of(b) in ("client", "both") and b.get("design_route"))):
         kind, t = "make_concepts", {"updates": {}, "intent": "want_visuals", "assume": True, "reply": ""}
@@ -6127,12 +6253,12 @@ def api_rt_log():
     if kind and BUSY_KIND.get(RT_BUSY.get(s["id"]), "") != BUSY_KIND.get(kind):
         jid, note = start_voice_turn(s, kind, text, t, lock=True)
         if note:
-            return jsonify({"ok": True, "note": note})
+            return jsonify({"ok": True, "note": note, "existing_turn": jid})
         _busy_until_done(s["id"], kind, jid)
         JOBS[jid]["n_renders"] = sum(1 for v in s["visuals"] if v.get("kind") == "render")   # so /api/rt/done can tell if one was drawn
         JOBS[jid]["tool"] = kind
         return jsonify({"ok": True, "turn": jid, "kind": kind})
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, **({"existing_turn": existing} if existing else {})})
 
 
 def log_tool(sid, name, resp):
@@ -6200,7 +6326,7 @@ def change_is_clear(line, sid=None):
         return True
     if sid and CONFIRM_YES.search(line or "") and not NOT_YET.search(line or ""):
         con = db()
-        r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC LIMIT 1",
+        r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC, rowid DESC LIMIT 1",
                         (sid,)).fetchone()
         con.close()
         return bool(r and READ_BACK_CHANGE.search(r["text"] or ""))
@@ -6252,7 +6378,7 @@ def _voice_offered_visual(sid):
     """The voice's last line offered to draw it ("Shall I make the visual now?") - so a plain yes next is the AM asking.
     23 Nov 2026 (Muhammad): Sid offered, he said "Yes" three times, and it was refused as "the AM hasn't asked"."""
     con = db()
-    r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC LIMIT 1",
+    r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC, rowid DESC LIMIT 1",
                     (sid,)).fetchone()
     con.close()
     return bool(r and OFFERED_VISUAL.search(r["text"] or ""))
@@ -6275,7 +6401,7 @@ def same_client(a, b):
 
 def _last_bot_line(sid):
     con = db()
-    r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC LIMIT 1",
+    r = con.execute("SELECT text FROM messages WHERE session=? AND dir='out' AND text IS NOT NULL ORDER BY at DESC, rowid DESC LIMIT 1",
                     (sid,)).fetchone()
     con.close()
     return (r["text"] if r else "") or ""
@@ -6882,9 +7008,14 @@ def api_avatar(key):
     import characters
     k = characters.key(key)
     p = os.path.join(HERE, "brand", "avatars", f"{k}.png")
+    if not os.path.isfile(p):
+        p = os.path.join(HERE, "brand", "studio_portraits", f"{k}.png")
     if k != re.sub(r"[^a-z]", "", str(key).lower()) or not os.path.isfile(p):
         abort(404)
-    return send_file(p, mimetype="image/png", max_age=86400)
+    response = send_file(p, mimetype="image/png", max_age=86400)
+    if os.path.basename(os.path.dirname(p)) == "studio_portraits":
+        response.headers["X-SDI-Portrait-Rig"] = k + "-v1"
+    return response
 
 
 @app.route("/api/characters")
@@ -7322,7 +7453,7 @@ def natural_tts(text, sid=None, strict=False, character=None):
     profile = characters.CHARACTERS[ck]
     voice_ = TTS_VOICE if ck == "sid" else profile["tts_voice"]
     style_ = characters.speech_style(profile)
-    cache_key = json.dumps([TTS_MODEL, voice_, style_, clean], ensure_ascii=False)
+    cache_key = json.dumps([TTS_MODEL, voice_, characters.SPEECH_SPEED, style_, clean], ensure_ascii=False)
     mp3 = os.path.join(d, "oa_" + hashlib.sha256(cache_key.encode()).hexdigest()[:24] + ".mp3")
     if os.path.exists(mp3):
         return mp3
@@ -7339,7 +7470,7 @@ def natural_tts(text, sid=None, strict=False, character=None):
         for attempt in (1, 2):
             try:
                 r = OpenAI(timeout=40, max_retries=0).audio.speech.create(model=TTS_MODEL, voice=voice_, input=clean,
-                                                                          instructions=style_, response_format="mp3", speed=1.12)
+                                                                          instructions=style_, response_format="mp3", speed=characters.SPEECH_SPEED)
                 open(mp3, "wb").write(r.content)
                 log_cost(sid, "tts", round(len(clean) / 900 * 0.015, 5))   # ~900 characters a minute, ~1.5c a minute
                 return mp3
@@ -7500,6 +7631,8 @@ def api_turntable(sid):
     path = os.path.join(OUT, f"{sid}_turntable_{label}_{uuid.uuid4().hex}.{ext}")
     with open(path, "wb") as fh:
         fh.write(data)
+    if (s.get("brief") or {}).get("chosen_option") == label and s["brief"].get("_issued_files"):
+        file_pack(s, path, "turntable")
     log_msg(sid, "out", f"Turntable - Option {label} (6 seconds)", path)
     return jsonify({"url": _url(path), "name": os.path.basename(path)})
 
