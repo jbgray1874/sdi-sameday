@@ -166,12 +166,51 @@ def labour_line(rates, op, order_qty):
             "part": str(op.get("part") or "")[:60]}
 
 
+class CutRouteError(ValueError):
+    """The route does not establish which machine cuts the sheet blank."""
+
+
+def _part_name(value):
+    return " ".join(str(value or "").casefold().split())
+
+
+def punched_blanks(rates, plan):
+    """Allocate primary punch runs to exact steel BOM rows, in blanks per fixture."""
+    steel = {}
+    for part in plan.get("sheet_parts") or []:
+        steel.setdefault(_part_name(part.get("description")), []).append(part)
+    punched = {}
+    for row in plan.get("operations") or []:
+        target = _part_name(row.get("blank_for"))
+        name = op_name(rates, row.get("operation"))
+        if _part_name(name) != "punch":
+            if target:
+                raise CutRouteError("A punch blank needs a priced Punch operation.")
+            continue
+        if steel and "blank_for" not in row:
+            raise CutRouteError("Confirm whether Punch cuts a blank or adds features to an already cut part.")
+        if not target:
+            continue  # a secondary hole or forming operation
+        parts = steel.get(target, [])
+        if len(parts) != 1:
+            raise CutRouteError("The punch route must identify one sheet-steel BOM row.")
+        qty = _f(row.get("qty"), 0)
+        speed = _f(row.get("per_hour"), 0)
+        if not (math.isfinite(qty) and qty > 0 and math.isfinite(speed) and speed > 0):
+            raise CutRouteError("The punch route needs a positive blank count and throughput.")
+        punched[target] = punched.get(target, 0) + qty
+        if punched[target] > _f(parts[0].get("qty"), 1):
+            raise CutRouteError("The punch route claims more blanks than the BOM contains.")
+    return punched
+
+
 def cost(rates, plan, order_qty=10):
     """The AI's bill of materials and route, costed by SDI's sums -> {material, labour, unit, lines, setup_total, ...}.
-    Laser (Metal) and powder for every steel part are added here from the part's own sizes, as the sheet does."""
+    Steel blanks use one primary cut. Powder and laser time use the dimensions of the relevant parts."""
     order_qty = max(1, int(order_qty or 1))
     lines, mats, ops = [], 0.0, []
     powder_kg = 0.0
+    punched = punched_blanks(rates, plan)
     for p in plan.get("sheet_parts") or []:
         c = steel_part(rates, p)
         mats += c["cost"]
@@ -179,8 +218,10 @@ def cost(rates, plan, order_qty=10):
         lines.append({"group": "materials", "what": f"{p.get('description', 'part')} - {_f(p.get('gauge_mm'), 1.2):g} mm steel "
                       f"{_f(p.get('length_mm'), 0):.0f} x {_f(p.get('width_mm'), 0):.0f}, x{_f(p.get('qty'), 1):g}"
                       + (f" ({c['note']})" if c["note"] else ""), "gbp": round(c["cost"], 2), "src": p, "calc": c})
-        ops.append({"operation": "Laser (Metal)", "qty": _f(p.get("qty"), 1), "per_hour": c["laser_per_hour"],
-                    "part": p.get("description"), "auto": True})
+        laser_qty = _f(p.get("qty"), 1) - punched.get(_part_name(p.get("description")), 0)
+        if laser_qty > 0:
+            ops.append({"operation": "Laser (Metal)", "qty": laser_qty, "per_hour": c["laser_per_hour"],
+                        "part": p.get("description")})
     for p in plan.get("wire_parts") or []:
         c = wire_part(rates, p)
         mats += c["cost"]
@@ -203,9 +244,8 @@ def cost(rates, plan, order_qty=10):
         lines.append({"group": "finish", "what": f"Powder - {powder_kg:.2f} kg from the coated area", "gbp": round(v, 2),
                       "src": {"description": "POWDER", "qty": powder_kg, "price_gbp": rates["powder_kg"]}})
     lab, setup_total, done = 0.0, 0.0, []
-    for op in ops + list(plan.get("operations") or []):
-        if not op.get("auto") and op_name(rates, op.get("operation")) == "Laser (Metal)":
-            continue                     # the laser is worked out from the parts themselves
+    ops.extend(op for op in plan.get("operations") or [] if op_name(rates, op.get("operation")) != "Laser (Metal)")
+    for op in ops:
         ln = labour_line(rates, op, order_qty)
         if not ln:
             continue
@@ -231,6 +271,7 @@ def fill_workbook(rates, plan, out_path, header):
     """A copy of SDI's blank workbook with this unit's bill of materials and route written in - a DRAFT for the
     estimators. header: {customer, description, quantity, note}. The workbook's formulas do the sums when opened."""
     import openpyxl
+    done = cost(rates, plan, header.get("quantity") or 1)
     shutil.copyfile(rates["template"], out_path)
     wb = openpyxl.load_workbook(out_path)
     ws = wb["Estimate"]
@@ -248,7 +289,6 @@ def fill_workbook(rates, plan, out_path, header):
         ws.cell(r, 11, _f(p.get("qty"), 1))
         ws.cell(r, 12, SCRAP)
         r += 1
-    done = cost(rates, plan, header.get("quantity") or 1)     # powder: the sheet adds it itself (AF138 = kg x GBP/kg)
     r0, r1 = ROWS["wire"]
     for i, p in enumerate((plan.get("wire_parts") or [])[: r1 - r0 + 1]):
         c = wire_part(rates, p)

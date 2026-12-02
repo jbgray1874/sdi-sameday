@@ -3352,6 +3352,56 @@ class CostedSDIsWayTests(unittest.TestCase):
                                     {"operation": "laser metal", "part": "ignored - worked out from the part", "qty": 2,
                                      "per_hour": 1}]}
 
+    def test_blank_punch_replaces_only_its_own_laser_cuts(self):
+        import sdi_sheet as ss
+        import ai_estimate
+        import openpyxl
+        self.rates["ops"]["Punch"] = {"rate": 60, "setup": 10, "dept": "PUNC"}
+        side = self.plan["sheet_parts"][0]
+        self.plan["sheet_parts"].append(dict(side, description="Side rail"))
+        punch = {"operation": "Punch", "part": "Left side", "qty": 1, "per_hour": 20, "blank_for": " SIDE "}
+        secondary = dict(punch, part="Pierce holes in rail", blank_for=None)
+        self.plan["operations"].extend([punch, secondary])
+        # A model-supplied laser row cannot masquerade as one generated from the steel BOM.
+        self.plan["operations"][1]["auto"] = True
+        estimate = ai_estimate.estimate_best({}, None, [], lambda *_: json.dumps(self.plan), 2, rates=self.rates)
+        self.assertEqual(estimate["prices"], ss.prices(self.rates, self.plan, [1, 2, 10]))
+        for order in (2, 60, 200):
+            lines = ss.cost(self.rates, self.plan, order)["labour_lines"]
+            self.assertEqual([(x["part"], x["qty"]) for x in lines if x["operation"] == "Laser (Metal)"],
+                             [("Side", 1), ("Side rail", 2)])
+            self.assertEqual(sum(x["qty"] for x in lines if x["operation"] == "Punch"), 2)
+        self.plan["operations"].append(dict(punch, part="Right side"))
+        path = ss.fill_workbook(self.rates, self.plan, os.path.join(self.dir, "draft.xlsx"), {"quantity": 2})
+        wb = openpyxl.load_workbook(path, read_only=True)
+        try:
+            cuts = [(op, part, qty) for op, part, _, _, _, qty in
+                    wb["Estimate"].iter_rows(min_row=151, max_row=222, min_col=3, max_col=8, values_only=True)
+                    if op in ("Laser (Metal)", "Punch")]
+            self.assertEqual(cuts, [("Laser (Metal)", "Side rail", 2), ("Punch", "Left side", 1),
+                                    ("Punch", "Pierce holes in rail", 1), ("Punch", "Right side", 1)])
+        finally:
+            wb.close()
+
+    def test_ambiguous_punch_route_needs_review_before_pricing(self):
+        import sdi_sheet as ss
+        self.rates["ops"]["Punch"] = {"rate": 60, "setup": 10, "dept": "PUNC"}
+        row = {"operation": "Punch", "part": "Side", "qty": 2, "per_hour": 20}
+        for edit in ({}, {"blank_for": "unknown"}, {"blank_for": "Side", "qty": 3},
+                     {"blank_for": "Side", "per_hour": 0}, {"blank_for": "Side", "operation": "Fold"}):
+            with self.subTest(edit=edit), self.assertRaises(ss.CutRouteError):
+                ss.cost(self.rates, dict(self.plan, operations=[dict(row, **edit)]), 10)
+        self.plan["operations"] = [dict(row, blank_for="Side")]
+        self.plan["sheet_parts"] *= 2
+        with self.assertRaises(ss.CutRouteError):
+            ss.cost(self.rates, self.plan, 10)
+
+    def test_engine_declines_primary_punch_before_submitting_work(self):
+        import estimate_lite_engine as engine
+        result, why = engine.run({"operations": [{"operation": "Punch", "blank_for": "Side"}]}, "", [2])
+        self.assertIsNone(result)
+        self.assertIn("punch-cut blank", why)
+
     def test_the_rates_come_off_sdis_workbook(self):
         r = self.rates
         self.assertEqual((r["steel_t"], r["wire_t"], r["powder_kg"], r["downtime"], r["rebate"]), (1000, 1000, 5, 0.9, 0))

@@ -1795,6 +1795,7 @@ def ai_estimate_for(s):
     """The frontier model's line-by-line costing of the design on screen (ai_estimate.py), or (None, why)."""
     import ai_estimate
     import ballpark
+    import sdi_sheet
     base = _est_render(s) or {}                           # nothing drawn yet: costed from the brief alone (23 Nov 2026)
     img = base.get("hd_path") if base.get("hd_path") and os.path.exists(base.get("hd_path")) else base.get("path")
     bp = ballpark_for(s)
@@ -1826,6 +1827,9 @@ def ai_estimate_for(s):
         try:
             return ai_estimate.estimate_best(b, img if img and os.path.exists(img) else None, quotes, ask, qty,
                                              norms=norms, rates=rates)
+        except sdi_sheet.CutRouteError as ex:
+            errs.append(str(ex))
+            return None
         except Exception as ex:                              # noqa: BLE001
             errs.append(type(ex).__name__)
             return None
@@ -1834,7 +1838,6 @@ def ai_estimate_for(s):
     e = ai_estimate.steady(runs, qty)
     if e and e.get("method") == "sdi":
         try:                     # SDI's own workbook with this bill of materials and route in - a DRAFT to check
-            import sdi_sheet
             path = os.path.join(OUT, f"{s['id']}_SDI_estimate_{b.get('_est_for') or (base.get('label') or 'A')}.xlsx")
             sdi_sheet.fill_workbook(rates, e["plan"], path, {
                 "customer": b.get("client"), "description": b.get("unit_type"), "quantity": qty or 10,
@@ -1845,7 +1848,7 @@ def ai_estimate_for(s):
             print("SDI workbook:", str(ex)[:160], flush=True)
     if e:
         return e, ""
-    return None, (f"the model didn't answer ({errs[0]})" if errs else "the model gave no costed lines")
+    return None, (f"no completed estimate ({errs[0]})" if errs else "the model gave no costed lines")
 
 
 def ai_estimate_turn(s, ch):

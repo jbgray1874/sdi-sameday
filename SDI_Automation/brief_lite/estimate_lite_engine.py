@@ -198,6 +198,8 @@ print(json.dumps(out, default=str))
 
 def run(plan, brief_text, quantities, stem="sdilive", timeout=None, size_mm=None):
     """-> (result, '') or (None, why). result: {"quantities": [{"qty", "unit_gbp", "lines"}], "unpriced": [...]}"""
+    if any(op.get("blank_for") for op in plan.get("operations") or []):
+        return None, "the concept engine cannot price a punch-cut blank; use the sheet-based estimate"
     src = os.path.join(engine_dir(), "src")
     if not os.path.isdir(src):
         return None, f"the estimating engine isn't at {engine_dir()}"

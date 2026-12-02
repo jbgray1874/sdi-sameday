@@ -36,6 +36,7 @@ THE BRIEF:
 SDI'S PAST QUOTES FOR THE CLOSEST JOBS (per unit, today's money) - a yardstick, not a copy:
 {quotes}
 
+Cost one fixture. Assign one primary cutting process per blank and list any distinct secondary operations separately.
 List PER-UNIT lines (each unit needs them every time) and ONE-OFF SETUP (paid once for the order: drawings for
 manufacture, CNC / laser programming, jigs, tooling, first-off sample). Be specific ("1.2 mm mild steel, laser cut and
 folded, 2 sides 1500 x 500", not "metalwork"). Say what you assumed.
@@ -221,7 +222,10 @@ SDI'S PAST QUOTES FOR THE CLOSEST JOBS (per unit, today's money) - a sense of sc
 {quotes}
 
 SDI'S OPERATIONS (use these exact names): {ops}
-The Laser (Metal) time of each steel part is worked out by SDI's sheet from its size - don't list it.
+The sheet calculates laser cutting for steel blanks. Do not list that laser route. On EVERY Punch operation include
+"blank_for": the exact sheet_parts description if the punch cuts the outline, or null if it only makes holes or
+features after cutting. For a primary punch row, qty is blanks per fixture and per_hour is finished blanks per hour.
+Give each distinct blank its own BOM description. Split grouped punches by blank. Count each physical part once.
 
 Answer with JSON only:
 {{"sheet_parts": [{{"description": "...", "qty": <per unit>, "length_mm": <flat blank>, "width_mm": <flat blank>,
@@ -235,7 +239,9 @@ Answer with JSON only:
  "operations": [{{"operation": "<one of SDI's operations>", "part": "<which part(s)>", "qty": <times per unit>,
    "per_hour": <how many of these an operator does an hour>}}],
  "assumptions": ["..."], "biggest_risk": "..."}}
-Flat blank sizes for folded parts (include the flanges). Fold: one line per part with qty = parts x bends. Every
+Use one fixture as the costing scope, excluding neighbouring displays, alternative views and the rest of the order.
+Flat blank sizes for folded parts (include the flanges). Fold: qty = parts x bends and per_hour = bends per hour. If using finished parts per hour,
+convert that rate to bends per hour as well. The coated steel area already includes powder material; list coating labour separately. Every
 welded, coated, assembled and packed step gets its line. Be realistic, not generous."""
 
 
