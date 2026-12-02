@@ -84,6 +84,12 @@ if (-not $plain) {
     $sec = Read-Host "Team access code, to read the health page (not shown)" -AsSecureString
     $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
 }
+if (-not $plain) {
+    # 2 Dec 2026 (James doesn't use the old team code): Enter skips it - the update is done; health is read on the server
+    Write-Host "  [ok]    Rehearsal updated to $short. Health not read from here (no access code) - on the server run:" -ForegroundColor Green
+    Write-Host "          Invoke-RestMethod http://127.0.0.1:$Port/api/health" -ForegroundColor Green
+    exit 0
+}
 $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 $web.Cookies.Add((New-Object System.Net.Cookie("lite_access", $plain, "/", $Server)))
 try { $h = Invoke-RestMethod -Uri "http://${Server}:$Port/api/health" -TimeoutSec 20 -WebSession $web }
