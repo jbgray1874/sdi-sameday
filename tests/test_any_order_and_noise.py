@@ -1550,7 +1550,8 @@ class ThumbnailsReadFromKTests(unittest.TestCase):
 
     def test_k_is_looked_at_before_the_server_s_own_disk(self):
         src = (WORK / "brief_lite" / "lite_search.py").read_text(encoding="utf-8")
-        self.assertLess(src.index("index-for-server\\all_img_thumbs"), src.index('os.path.join(BASE, "all_img_thumbs")'))
+        # 2 Dec 2026: Muhammad's K: folder is gone; the thumbnails are made on the server (rebuild_past_work.py)
+        self.assertNotIn("index-for-server", src)
         self.assertIn('"thumb": thumb(row[0])', src)
         self.assertIn('"thumb": thumb(r[2])', src)
 

@@ -128,8 +128,10 @@ Head "1. Copying SDI Live into $Target"
 New-Item -ItemType Directory -Force -Path $Target | Out-Null
 Set-Content -LiteralPath (Join-Path $Target $Marker) -Value "SDI Live rehearsal copy - made by Install-SameDay-Rehearsal.ps1 from $Live" -Encoding ASCII
 # Code and settings as files; never the databases (copied below with SQLite's backup), logs, backups, renders or caches.
-$skipDirs = @("logs", "backups", "out", "client_files", ".venv", ".venv-gpu", "venv", "__pycache__", "all_img_thumbs")
-$skipFiles = @("*.log", "*.npz", "*.db", "*.db-wal", "*.db-shm", "*.db-journal")
+# 2 Dec 2026: past_work (the server's own build of the past-work index, from W:) is data too - the rehearsal reads live's
+$skipDirs = @("logs", "backups", "out", "client_files", ".venv", ".venv-gpu", "venv", "__pycache__", "all_img_thumbs", "past_work")
+$skipFiles = @("*.log", "*.npz", "*.db", "*.db-wal", "*.db-shm", "*.db-journal", "all_img_meta.json", "master_index.json",
+               "pdf_fields_index.jsonl")
 if ($RefreshData) { $skipFiles += @("*.py", "*.html", "*.js", "*.css") }      # a refresh brings data, not code
 $robo = @($Live, $Target, "/E", "/R:1", "/W:1", "/NP", "/NFL", "/NDL", "/NJH", "/NJS", "/XD") + $skipDirs + @("/XF") + $skipFiles
 & robocopy @robo | Out-Null

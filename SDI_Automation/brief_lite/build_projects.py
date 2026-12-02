@@ -30,12 +30,16 @@ def job_of(*texts):
     return None
 
 
-def main():
+def main(base=BASE, db=None, calendar=None):
+    """base holds all_img_meta.json, pdf_fields_index.jsonl and master_index.json; db is the projects.db to write.
+    2 Dec 2026: rebuild_past_work.py builds them on the server from W: and calls this with its own folder."""
+    db = db or (DB if base == BASE else os.path.join(base, "projects.db"))
+    calendar = calendar or os.path.join(BASE, "newsys", "studio.db")
     P = collections.defaultdict(lambda: {"names": collections.Counter(), "brands": collections.Counter(), "folders": set(),
                                          "dates": [], "folder_dates": [], "img_names": collections.Counter(), "drawn_by": collections.Counter(), "titles": collections.Counter(),
                                          "weights": [], "n_drawings": 0, "n_images": 0, "n_renders": 0})
     # 1. job folders on W:
-    items = json.load(open(os.path.join(BASE, "master_index.json"), encoding="utf-8"))["items"]
+    items = json.load(open(os.path.join(base, "master_index.json"), encoding="utf-8"))["items"]
     # 3 Nov 2026: a day when hundreds of folders were 'modified' at once is a bulk copy / permission change on W:, not
     # work (6,242 folders on 2 Nov) - those dates made 30-year-old jobs look like 'this month'
     per_day = collections.Counter(i.get("date") for i in items if i.get("kind") == "folder")
@@ -55,7 +59,7 @@ def main():
         if it.get("date") and it["date"] not in bulk:
             p["folder_dates"].append(it["date"])   # when the folder was last touched - only a fallback
     # 2. drawings
-    for line in open(os.path.join(BASE, "pdf_fields_index.jsonl"), encoding="utf-8"):
+    for line in open(os.path.join(base, "pdf_fields_index.jsonl"), encoding="utf-8"):
         try:
             r = json.loads(line)
         except ValueError:
@@ -87,10 +91,10 @@ def main():
         if w:
             p["weights"].append(float(w.group(1)) * (1 if w.group(2).lower() == "kg" else 0.001))
     # 3. images: keep the best renders per job
-    con = sqlite3.connect(DB)
+    con = sqlite3.connect(db)
     con.execute("DROP TABLE IF EXISTS project_images")
     con.execute("CREATE TABLE project_images (img_id INTEGER PRIMARY KEY, job_no TEXT, kind TEXT, name TEXT, thumb TEXT, src TEXT)")
-    meta = json.load(open(os.path.join(BASE, "all_img_meta.json"), encoding="utf-8"))
+    meta = json.load(open(os.path.join(base, "all_img_meta.json"), encoding="utf-8"))
     rows = []
     for row, m in enumerate(meta):   # img_id = row in all_img_index.npz (meta "id" is not unique)
         j = job_of(str(m.get("project") or ""), m.get("brand"), m.get("folder"))
@@ -114,7 +118,7 @@ def main():
     cal = collections.defaultdict(lambda: collections.Counter())
     people = collections.defaultdict(collections.Counter)
     try:
-        sc = sqlite3.connect(os.path.join(BASE, "newsys", "studio.db"))
+        sc = sqlite3.connect(f"file:{calendar}?mode=ro", uri=True)
         for start, end, team, job, job_no, ppl, subj in sc.execute(
                 "SELECT start, end, team, job, job_no, people, subject FROM calendar_entries WHERE kind='booking'"):
             j = job_no or job_of(job, subj)
@@ -127,6 +131,7 @@ def main():
             cal[j][team or "?"] += days
             for n in json.loads(ppl or "[]"):
                 people[j][n] += days
+        sc.close()
     except sqlite3.Error:
         pass
     # 5. write projects
@@ -152,6 +157,7 @@ def main():
     con.executemany("INSERT INTO projects VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", out)
     con.execute("CREATE INDEX IF NOT EXISTS pi_job ON project_images(job_no)")
     con.commit()
+    con.close()                     # 2 Dec 2026: closed, so the finished file can be moved into place on Windows
     print(f"{len(out)} projects, {len(rows)} images ({sum(1 for r in rows if r[2] == 'render')} renders), "
           f"{sum(1 for j in cal)} jobs with calendar time")
 

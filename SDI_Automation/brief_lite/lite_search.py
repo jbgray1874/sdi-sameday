@@ -29,8 +29,9 @@ WALK_SECONDS = float(os.environ.get("LITE_WALK_SECONDS", "8"))     # longest a l
 # 5 Nov 2026 (James: "use the index from the mounted K: - we can see it from the server anyway"): the 269,000 small
 # pictures of past work (14.7 GB) stay on K:, where Muhammad put them, and are read from there as needed - not copied
 # onto the server's own disk. The first of these that holds a given picture is used.
+# 2 Dec 2026 (James: "removing all dependency"): Muhammad's K: folder is gone - the thumbnails are now made on the server
+# by rebuild_past_work.py, into C:\SDI_Automation\all_img_thumbs.
 THUMB_DIRS = [d for d in (os.environ.get("LITE_THUMBS_DIR", ""),
-                          r"\\sdi-dc01\shareddata$\Shared\IT\AI & Automation\Design\SDI Same Day Intelligence\index-for-server\all_img_thumbs",
                           os.path.join(BASE, "all_img_thumbs"), os.path.join(LIVE_BASE, "all_img_thumbs")) if d]
 _lock = threading.Lock()
 _state = {}
