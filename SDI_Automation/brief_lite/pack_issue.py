@@ -1,4 +1,5 @@
 """Export the selected design and its costing evidence for a single brief."""
+import base64
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ def inputs(session, label, render, ga, model, figures, estimate, markup):
         if path and os.path.isfile(path):
             st = os.stat(path)
             stamps[str(path)] = [st.st_size, st.st_mtime_ns]
-    return {"session": session["id"], "option": label, "brief": {k: v for k, v in brief.items() if not k.startswith("_")},
+    return {"pack_version": 2, "session": session["id"], "option": label, "brief": {k: v for k, v in brief.items() if not k.startswith("_")},
             "story": brief["_dirs"].get(label, {}) if isinstance(brief.get("_dirs"), dict) else {}, "assets": stamps, "references": session.get("refs", []),
             "render": render.get("path"), "ga": (ga or {}).get("path"), "model": model,
             "figures": figures, "estimate": estimate, "customer_markup": markup}
@@ -34,27 +35,37 @@ def revision(data):
     return hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
-def viewer(path, model, name):
+def viewer(path, model, name, context="", hero=None):
     # Use the same projection and interaction code as the live viewer. The export runs offline.
     src = Path(__file__).with_name("lite_page.html").read_text(encoding="utf-8")
     js = src[src.index("function m3dFaces("):src.index("function exportTurntable(")]
     data = json.dumps(model, ensure_ascii=True).replace("<", "\\u003c")
-    dims = " × ".join(f"{v:g}" for v in model["size"])
-    path.write_text(f"""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(name)} | Scale model</title>
-<style>*{{box-sizing:border-box}}body{{margin:0;background:#f4f4f0;color:#252822;font:16px system-ui}}
-main{{max-width:64rem;margin:auto;padding:1.4rem}}h1{{margin:0;font-size:1.65rem}}p{{margin:.45rem 0}}
-canvas{{display:block;width:min(100%,70vh);margin:auto;touch-action:none}}button{{padding:.6em 1em}}</style>
-<main><h1>{escape(name)}</h1><p>Scale model · {dims} mm (H × W × D)</p>
-<canvas width="900" height="900" aria-label="Rotatable scale model"></canvas>
-<p>Drag to turn the fixture. Use the buttons for a fixed view.</p>
-<button type="button" data-angle="0">Front</button> <button type="button" data-angle="1.57">Side</button>
-<button type="button" data-angle="3.14">Rear</button></main>
-<script>{js}
-const model={data};let canvas=document.querySelector("canvas");
-const setView=m3dRun(canvas,model);
-document.querySelectorAll("button").forEach(b=>b.onclick=()=>setView(Number(b.dataset.angle)));
-</script></html>""", encoding="utf-8")
+    from string import Template
+    dimensions = "".join(f"<div><dt>{axis}</dt><dd>{value:,.0f} <small>mm</small></dd></div>"
+                         for axis, value in zip(("Height", "Width", "Depth"), model["size"]))
+    folder = Path(__file__).parent
+    mark = base64.b64encode((folder / "brand" / "studio-mark-white.png").read_bytes()).decode("ascii")
+    switch, reference = "", ""
+    if hero:
+        from io import BytesIO
+        from PIL import Image, ImageOps
+        try:
+            with Image.open(hero) as original:
+                visual = ImageOps.exif_transpose(original)
+                visual.thumbnail((1440, 1080), Image.Resampling.LANCZOS)
+                output = BytesIO()
+                if "A" in visual.getbands():
+                    background = Image.new("RGB", visual.size, "white")
+                    background.paste(visual, mask=visual.getchannel("A"))
+                    visual = background
+                visual.convert("RGB").save(output, format="JPEG", quality=88)
+            encoded = base64.b64encode(output.getvalue()).decode("ascii")
+            switch = '<button id="compare" aria-expanded="false" aria-controls="reference" type="button">Show concept image</button>'
+            reference = f'<figure id="reference" hidden><img src="data:image/jpeg;base64,{encoded}" alt="Selected concept image"><figcaption>Selected concept</figcaption></figure>'
+        except (OSError, ValueError):
+            pass  # Vector or unreadable preview; the scale model still opens.
+    page = Template((folder / "scale_model.html").read_text(encoding="utf-8"))
+    path.write_text(page.substitute(name=escape(name), context=escape(context), dimensions=dimensions, mark=mark, js=js, model=data, switch=switch, reference=reference), encoding="utf-8")
 
 
 def analysis(path, data):
@@ -144,7 +155,7 @@ def build(session, data, render, ga, directory):
     internal.mkdir(exist_ok=True)
     label = data["option"]
     pack = pdf.client_sheet(session, [render] + ([ga] if ga else []), str(client), estimate=data["figures"],
-                            markup_pct=data["customer_markup"], story=data["story"], model=data["model"])
+                            markup_pct=data["customer_markup"], story=data["story"], model=data["model"], with_viewer=True)
     stem = Path(pack).stem
     report = internal / f"SDI_Costing_{stem}.pdf"
     analysis(report, data)
@@ -153,6 +164,12 @@ def build(session, data, render, ga, directory):
     files = {"client pack": pack, "internal costing": str(report), "costing data": str(evidence)}
     if data["model"]:
         path = client / f"{stem}_3D.html"
-        viewer(path, data["model"], f"{data['brief'].get('client') or 'Display'} · Option {label}")
+        brief = data["brief"]
+        chosen = render.get("path")
+        known = any(v.get("kind") == "render" and v.get("path") == chosen and (v.get("label") or "A") == label
+                    for v in session.get("visuals", []))
+        hero = chosen if known and os.path.normcase(os.path.abspath(chosen)) not in pdf._reference_paths(session) else None
+        viewer(path, data["model"], brief.get("project_name") or brief.get("unit_type") or "Display",
+               f"{brief.get('client') or 'Concept'} · Option {label}", hero)
         files["scale model"] = str(path)
     return files

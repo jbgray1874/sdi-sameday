@@ -30,13 +30,14 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
-from reportlab.platypus import Frame, KeepInFrame, Paragraph, Table, TableStyle
+from reportlab.platypus import Frame, KeepInFrame, Paragraph, Spacer, Table, TableStyle
 
-W, H = landscape(A4)
-YELLOW = colors.HexColor("#F5D947")          # the portal's SDI yellow - on dark, or as a fill
-GOLD = colors.HexColor("#B8860B")            # the accent on white (yellow on white is barely a colour)
-BLACK = colors.HexColor("#1F2321")
-DARK = colors.HexColor("#282928")            # the portal's dark band
+H = A4[0]
+W = H * 16 / 9
+YELLOW = colors.HexColor("#FAE600")          # the portal's SDI yellow - on dark, or as a fill
+GOLD = colors.HexColor("#595952")            # the accent on white (yellow on white is barely a colour)
+BLACK = colors.HexColor("#111111")
+DARK = colors.HexColor("#111111")            # the portal's dark band
 INK = colors.HexColor("#2B2E2C")
 MUTE = colors.HexColor("#6B6F6C")
 STONE = colors.HexColor("#E1E1D5")
@@ -46,6 +47,8 @@ M = 16 * mm                                   # page margin
 
 # ── type: Segoe UI on the server (Windows), Liberation Sans elsewhere, Helvetica if neither ──────────────────────────
 _FONT_SETS = [
+    (r"C:\Windows\Fonts\Aptos-Light.ttf", r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\ariblk.ttf"),
+    (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf", r"C:\Windows\Fonts\ariblk.ttf"),
     (r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\seguisb.ttf", r"C:\Windows\Fonts\segoeuib.ttf"),
     ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
      "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
@@ -69,21 +72,21 @@ def _style(name, font, size, lead=None, colour=INK, **kw):
                           alignment=TA_LEFT, **kw)
 
 
-EYEBROW = _style("eyebrow", SEMI, 7.5, 10, GOLD, spaceAfter=1)
+EYEBROW = _style("eyebrow", SEMI, 9, 11, GOLD, spaceAfter=1)
 EYEBROW_D = _style("eyebrow_d", SEMI, 8, 10, YELLOW)
-TITLE = _style("title", BOLD, 32, 36, colors.white)
+TITLE = _style("title", BOLD, 47, 48, colors.white)
 SUB = _style("sub", REG, 14, 18, colors.HexColor("#D9DAD6"))
-H1 = _style("h1", BOLD, 22, 26, BLACK)
-H1_D = _style("h1_d", BOLD, 21, 25, colors.white)
+H1 = _style("h1", BOLD, 29, 32, BLACK)
+H1_D = _style("h1_d", BOLD, 27, 30, colors.white)
 META_D = _style("meta_d", REG, 9, 12, colors.HexColor("#C9CAC6"))
-H3 = _style("h3", SEMI, 9.5, 12, BLACK, spaceBefore=8, spaceAfter=2)
-BODY = _style("body", REG, 9.5, 13.4, INK)
+H3 = _style("h3", SEMI, 13, 16, BLACK, spaceBefore=8, spaceAfter=2)
+BODY = _style("body", REG, 13, 17, INK)
 BODY_D = _style("body_d", REG, 8.6, 12, colors.HexColor("#D9DAD6"))
 TILE_H = _style("tile_h", BOLD, 10.5, 13, colors.white)
-BIG = _style("big", REG, 12, 16.5, INK)
-SMALL = _style("small", REG, 7.5, 10, MUTE)
-CELL_K = _style("cellk", SEMI, 8, 10.5, MUTE)
-CELL_V = _style("cellv", REG, 9, 12, INK)
+BIG = _style("big", REG, 18, 22, INK)
+SMALL = _style("small", REG, 8.5, 11, MUTE)
+CELL_K = _style("cellk", SEMI, 10.5, 14, MUTE)
+CELL_V = _style("cellv", REG, 12, 16, INK)
 
 FOOTER = "we.are.sdi  ·  Design-led manufacturer  ·  Loughborough, UK  ·  wearesdi.com  ·  hello@wearesdi.com  ·  +44 (0) 116 274 7040"
 
@@ -236,39 +239,28 @@ def card(c, x, y, w, h, fill=SOFT):
     c.roundRect(x, y, w, h, 6, fill=1, stroke=0)
 
 
-def eyebrow(c, x, y, text, colour=GOLD, size=7.5):
+def eyebrow(c, x, y, text, colour=GOLD, size=8.5):
     c.setFont(SEMI, size)
     c.setFillColor(colour)
-    c.drawString(x, y, " ".join(text.upper()))      # tracked out, like the portal's eyebrows
+    c.drawString(x, y, text.upper())      # tracked out, like the portal's eyebrows
 
 
 def chrome(c, n, total, client, badge, client_logo):
-    """Every page but the cover, as the quote portal: SDI's badge, the lockup between, the client's logo, the yellow
-    rule; and the footer with the page's place in the pack."""
-    top = H - 9 * mm
-    if badge and os.path.isfile(badge):
-        c.drawImage(badge, M, top - 14 * mm, width=14 * mm, height=14 * mm, mask="auto")
-    c.setFont(REG, 6.8)
-    c.setFillColor(MUTE)
-    c.drawCentredString(W / 2, top - 5 * mm, " ".join("SDI INTELLIGENCE"))
-    c.setFont(SEMI, 11)
-    c.setFillColor(DARK)
-    lock = f"Concept presentation · {client}"
-    c.drawCentredString(W / 2, top - 10.5 * mm, lock)
+    top = H - 13 * mm
+    image(c, badge, W-M-10*mm, 5*mm, 10*mm, 10*mm)
+    eyebrow(c, M, top, "Concept presentation", BLACK, 7)
+    _flow(c, [_p(client, SMALL)], M, top-2*mm, W*0.4, 9*mm)
     if client_logo and os.path.isfile(client_logo):
-        image(c, client_logo, W - M - 40 * mm, top - 15 * mm, 40 * mm, 16 * mm, align="right")
-    c.setFillColor(YELLOW)
-    c.rect(0, top - 19 * mm, W, 1.4 * mm, fill=1, stroke=0)
+        image(c, client_logo, W-M-32*mm, top-3*mm, 32*mm, 12*mm, align="right")
     c.setStrokeColor(LINE)
-    c.setLineWidth(0.5)
-    c.line(M, 12 * mm, W - M, 12 * mm)
-    c.setFont(SEMI, 7)
-    c.setFillColor(DARK)
-    c.drawString(M, 7.5 * mm, "we.are.sdi")
-    c.setFont(REG, 7)
+    c.line(M, H-23*mm, W-M, H-23*mm)
+    c.setStrokeColor(MUTE)
+    c.line(W/2, H, W/2, H-3*mm)
+    c.line(W/2, 0, W/2, 3*mm)
     c.setFillColor(MUTE)
-    c.drawString(M + c.stringWidth("we.are.sdi  ", SEMI, 7), 7.5 * mm, FOOTER.split("  ·  ", 1)[1])
-    c.drawRightString(W - M, 7.5 * mm, f"{n:02d} / {total:02d}")
+    c.setFont(REG, 8)
+    c.drawString(M, 8*mm, "wearesdi.com")
+    c.drawRightString(W-M-15*mm, 8*mm, f"{n:02d} / {total:02d}")
 
 
 TOP = H - 37 * mm                                  # where a page's own content starts, under the header
@@ -388,12 +380,12 @@ def _yes(b, k):
 
 
 def build(path, session, render, ga=None, views=None, model=None, story=None, est=None, markup_pct=None,
-          client_logo=None, sdi_logo=None, today=None, badge=None):
+          client_logo=None, sdi_logo=None, today=None, badge=None, viewer_name=None):
     """Write the pack to `path` -> (path, pages). render/ga: image paths; views: [(path, caption)] - one captioned
     are shown in the gallery; the selected render is the cover; story: the design director's direction for this option ({name, idea, build, products,
     header, why}); est: the estimate chosen for this option (budget() turns it into the client's indicative price)."""
     today = today or date.today()
-    badge = badge or os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand", "wearesdi_badge.png")
+    badge = badge or os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand", "studio-mark-black.png")
     b = session.get("brief") or {}
     client = clean(b.get("client")) or "Your concept"
     unit = clean(b.get("unit_type")) or "Display concept"
@@ -416,85 +408,58 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
     pages = []
 
     def cover(c, n, total):
-        # A tall fixture can use the full page height alongside its title.
         dims = _img_size(hero)
-        if dims and dims[0] <= dims[1]:
-            panel = W * 0.43
-            c.setFillColor(DARK)
-            c.rect(0, 0, panel, H, fill=1, stroke=0)
-            c.setFillColor(YELLOW)
-            c.rect(panel, 0, 1.6 * mm, H, fill=1, stroke=0)
-            if os.path.isfile(badge):
-                image(c, badge, M, H - M - 22 * mm, 22 * mm, 22 * mm)
-            has_logo = client_logo and os.path.isfile(client_logo)
-            inset = 26 * mm if has_logo else 0
-            image(c, hero, panel + 4 * mm, 5 * mm, W - panel - 8 * mm, H - 10 * mm - inset)
-            if has_logo:
-                image(c, client_logo, W - M - 48 * mm, H - 24 * mm, 48 * mm, 18 * mm, align="right")
-            eyebrow(c, M, H * 0.62, "Concept presentation", YELLOW, 8)
-            _flow(c, [_p(project or unit, TITLE), _p(f"for {client}", SUB)],
-                  M, H * 0.58, panel - 2 * M, H * 0.35)
-            _flow(c, [_p(v, META_D) for v in (size, f"Prepared for {contact}" if contact else "",
-                  f"SDI contact: {am}" if am else "", f"Reference {ref}" if ref else "", f"{today:%d %B %Y}") if v],
-                  M, H * 0.22, panel - 2 * M, H * 0.19)
-            return
-        band_h = 58 * mm
-        logos = os.path.isfile(badge) or (client_logo and os.path.isfile(client_logo))
-        top_margin = M + 26 * mm if logos else M
-        image(c, hero, M, band_h + 3 * mm, W - 2 * M, H - top_margin - band_h - 3 * mm)
-        c.setFillColor(DARK)
-        c.rect(0, 0, W, 58 * mm, fill=1, stroke=0)
-        c.setFillColor(YELLOW)
-        c.rect(0, 58 * mm, W, 1.6 * mm, fill=1, stroke=0)
-        eyebrow(c, M, 47 * mm, f"Concept presentation  ·  {today:%B %Y}", YELLOW, 8.5)
-        _flow(c, [_p(project or unit, TITLE), _p(f"{unit} for {client}" if project else f"for {client}", SUB)],
-              M, 43 * mm, W * 0.62, 30 * mm)
-        rows = [(k, v) for k, v in (("Prepared for", contact), ("Your SDI contact", am), ("Our reference", ref),
-                                    ("Size", size), ("Quantity", qty)) if v]
-        yy = 47 * mm
-        for k, v in rows[:4]:
-            c.setFont(REG, 7.5)
-            c.setFillColor(colors.HexColor("#A9AAA6"))
-            c.drawString(W * 0.68, yy, k.upper())
-            c.setFont(SEMI, 10)
-            c.setFillColor(colors.white)
-            c.drawString(W * 0.68, yy - 4.6 * mm, v[:44])
-            yy -= 10.5 * mm
-        if badge and os.path.isfile(badge):
-            c.drawImage(badge, M, H - M - 24 * mm, width=24 * mm, height=24 * mm, mask="auto")
+        wide = bool(dims and dims[0] > 1.35 * dims[1])
+        split = W * (0.37 if wide else 0.46)
+        c.setFillColor(colors.black)
+        c.rect(0, 0, W, H, fill=1, stroke=0)
+        c.setFillColor(SOFT)
+        c.rect(split, 0, W-split, H, fill=1, stroke=0)
+        image(c, hero, split, 0, W-split, H)
+        mark = os.path.join(os.path.dirname(__file__), "brand", "studio-mark-white.png")
+        image(c, mark, M, H-M-19*mm, 19*mm, 19*mm)
         if client_logo and os.path.isfile(client_logo):
-            card(c, W - M - 50 * mm, H - M - 22 * mm, 50 * mm, 22 * mm, colors.white)
-            image(c, client_logo, W - M - 50 * mm, H - M - 22 * mm, 50 * mm, 22 * mm, pad=3.5 * mm)
+            c.setFillColor(colors.white)
+            c.rect(M+25*mm, H-M-16*mm, 37*mm, 13*mm, fill=1, stroke=0)
+            image(c, client_logo, M+26*mm, H-M-15*mm, 35*mm, 11*mm)
+        eyebrow(c, M, H*.655, "Concept presentation", YELLOW)
+        _flow(c, [_p(project or unit, TITLE), _p(f"for {client}", SUB)],
+              M, H*.61, split-2*M, H*.33)
+        _flow(c, [_p(v, META_D) for v in (size, f"Prepared for {contact}" if contact else "",
+              f"SDI contact: {am}" if am else "", f"Reference {ref}" if ref else "",
+              f"{today:%d %B %Y}") if v], M, H*.22, split-2*M, H*.18)
+        c.setStrokeColor(YELLOW)
+        c.setLineWidth(1)
+        c.line(split-5*mm, H/2, split, H/2)
+        c.line(split/2, 0, split/2, 5*mm)
     pages.append(cover)
 
     def concept(c, n, total):
         chrome(c, n, total, client, badge, client_logo)
-        band_h = 30 * mm
-        dark_band(c, H - 28 * mm - band_h, band_h, f"{client}  ·  {unit}  ·  the concept",
-                  st.get("name") or project or unit, meta)
-        y0 = 18 * mm
-        hgt = H - 28 * mm - band_h - 6 * mm - y0
-        lw = (W - 2 * M) * 0.58
+        y0, top = 19*mm, H-29*mm
+        hgt = top-y0
+        lw = (W-2*M)*0.55
         card(c, M, y0, lw, hgt)
-        image(c, render, M, y0, lw, hgt, pad=3 * mm)
-        rx, rw = M + lw + 9 * mm, W - 2 * M - lw - 9 * mm
+        image(c, render, M, y0, lw, hgt, pad=1.5*mm)
+        rx, rw = M+lw+10*mm, W-2*M-lw-10*mm
         items = []
         for key, lab in (("idea", "The idea"), ("build", "How it's built"), ("products", "Showing the products"),
                          ("header", "Header and graphics"), ("why", "Why it works")):
             v = clean(st.get(key), session)
             if v:
-                items += [_p(lab.upper(), EYEBROW), _p(v, BIG if key == "idea" else BODY), _p(" ", SMALL)]
+                items += [_p(lab.upper(), EYEBROW), _p(v, BIG if key == "idea" else BODY), Spacer(1, 4*mm)]
         need = clean(b.get("narrative"), session)
         if need:
             items += [_p("WHAT YOU ASKED FOR".upper(), EYEBROW), _p(need, BODY)]
         if not items:
             items = [_p(f"{lab}: {v}", BODY) for _g, rows in groups[:2] for lab, v in rows[:6]]
-        _flow(c, items, rx, y0 + hgt, rw, hgt)
+        title = clean(st.get("name"), session) or project or unit
+        _flow(c, [_p(title, H1), Spacer(1, 5*mm)] + items, rx, top, rw, hgt)
     pages.append(concept)
 
     review = []
     for key, label, check in (
-            ("placement", "Position in store", "Check the footprint against the aisle and counter clearances."),
+            ("placement", "Position in store", "Confirm the footprint and clearances at the proposed location."),
             ("size", "Overall envelope", "Review the height, width and depth in the proposed location."),
             ("products_held", "Merchandising", "Check how the intended products will sit on the display."),
             ("materials", "Construction", "Confirm the material and surface finish before technical design."),
@@ -515,7 +480,9 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
             for i, (label, value, check) in enumerate(review):
                 x = M + (i % columns) * (width + gap)
                 y = top - (i // columns + 1) * height - (i // columns) * gap
-                card(c, x, y, width, height)
+                c.setStrokeColor(BLACK)
+                c.setLineWidth(0.8)
+                c.line(x, y+height, x+width, y+height)
                 eyebrow(c, x + 5 * mm, y + height - 10 * mm, label)
                 _flow(c, [_p(value, BIG), _p(" ", SMALL), _p(check, BODY)], x + 5 * mm, y + height - 16 * mm, width - 10 * mm, height - 21 * mm)
         pages.append(design_review)
@@ -523,7 +490,7 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
     if groups:
         def spec(c, n, total):
             chrome(c, n, total, client, badge, client_logo)
-            heading(c, "Specification", "Everything captured at briefing")
+            heading(c, "Specification", "Project specification")
             cols = 3
             gw = (W - 2 * M - (cols - 1) * 9 * mm) / cols
             col_items = [[] for _ in range(cols)]
@@ -559,6 +526,16 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
                 card(c, x, y, cw, chh)
                 image(c, p, x, y + 6 * mm, cw, chh - 6 * mm, pad=2.5 * mm, cover=False)
                 eyebrow(c, x + 4 * mm, y + 2.4 * mm, str(cap), MUTE, 6.8)
+            if scale and viewer_name:
+                caption = "Open the interactive 3D model"
+                c.setFont(SEMI, 9)
+                c.setFillColor(BLACK)
+                x = W-M-c.stringWidth(caption, SEMI, 9)
+                # Keep the link beside the gallery, clear of the standard footer.
+                y = TOP-13*mm
+                c.drawString(x, y, caption)
+                c.line(x, y-2, W-M, y-2)
+                c.linkURL(viewer_name, (x, y-3, W-M, y+10), relative=0)
         return every_angle
 
     if angles:
@@ -631,7 +608,7 @@ def build(path, session, render, ga=None, views=None, model=None, story=None, es
 
     def next_steps(c, n, total):
         chrome(c, n, total, client, badge, client_logo)
-        heading(c, "Next steps", "From this concept to your stores")
+        heading(c, "Next steps", "Concept approval")
         steps = [("Approve the concept", "Sign below, or tell us what you'd like changed.")]
         steps.append(("Technical design", "Detailed drawings and specification for manufacture."))
         if _yes(b, "prototype_required"):

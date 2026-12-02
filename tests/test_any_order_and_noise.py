@@ -4070,8 +4070,8 @@ class TheClientPack(unittest.TestCase):
         self.assertEqual(n, 7)          # cover, concept, how we designed it, specification, angles, sizes, next steps
         t = self.text(path)
         for want in ("Tesco coal bunker 412", "Andy Baxter", "Sarah Jones", "12431", "1800 x 600 x 400 mm",
-                     "Keeps bagged coal dry", "Yes, by SDI", "Everything captured at briefing",
-                     "Design details to confirm", "From this concept to your stores", "Name"):
+                     "Keeps bagged coal dry", "Yes, by SDI", "Project specification",
+                     "Design details to confirm", "Concept approval", "Name"):
             self.assertIn(want, t)
 
     def test_nothing_internal(self):

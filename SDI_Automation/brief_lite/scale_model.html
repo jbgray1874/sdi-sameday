@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>$name | Scale model</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#151514;font:16px Arial,system-ui,sans-serif;background:#fff}
+header{background:#101010;color:white;display:flex;justify-content:space-between;align-items:center;padding:14px clamp(18px,5vw,72px)}header img{width:48px;height:48px}
+main{max-width:1500px;margin:auto;display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,2.3fr);gap:clamp(18px,4vw,70px);padding:clamp(20px,4vw,60px)}
+aside{align-self:center}h1{font:900 clamp(32px,4vw,65px)/1 "Arial Black",Arial,sans-serif;letter-spacing:-.045em;margin:0 0 24px;overflow-wrap:anywhere}
+h2{font-size:16px}p{line-height:1.55;color:#474745}dl>div{border-top:1px solid #c9c9c2;display:flex;justify-content:space-between;padding:.7em 0}dd{font-weight:bold}small{font-weight:normal}
+canvas{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain;background:#f1f0ec;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+.model-controls{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0}button{padding:10px 15px;border:1px solid #999;border-radius:20px;background:#fff;color:#161616;cursor:pointer;font:600 14px Arial}button:last-child{background:#171717;color:white}button:focus-visible{outline:3px solid #928400}
+@media(max-width:700px){main{display:flex;flex-direction:column}aside{align-self:stretch}h1{margin:0;font-size:34px}dl{display:flex;gap:15px;margin:8px 0}dl>div{flex-direction:column;padding:5px 0;flex:1}dd{margin:0}canvas{max-height:48vh}}
+figure{margin:12px 0}figure img{display:block;max-height:56vh;max-width:100%;margin:auto}figcaption{font-size:13px;color:#444;margin-top:5px}#compare{border-color:#111}
+</style><header><img src="data:image/png;base64,$mark" alt="We are SDI"><span>Design review</span></header>
+<main><aside><p>$context</p><h1>$name</h1><h2>Scale model</h2><p>Review the proportions and dimensions. Drag the fixture or choose a view.</p>
+<dl>$dimensions</dl>$switch</aside><section aria-label="Interactive fixture"><canvas width="960" height="760" aria-label="Rotatable fixture model"></canvas>
+<div class="model-controls" role="group" aria-label="Model views"></div>$reference</section></main>
+<script>$js
+m3dControls(document.querySelector("canvas"),$model,document.querySelector(".model-controls"));
+const compare=document.querySelector("#compare"),reference=document.querySelector("#reference");
+if(compare)compare.onclick=()=>{reference.hidden=!reference.hidden;compare.setAttribute("aria-expanded",String(!reference.hidden));compare.textContent=reference.hidden?"Show concept image":"Hide concept image";if(!reference.hidden)reference.scrollIntoView({block:"nearest"})};
+</script></html>

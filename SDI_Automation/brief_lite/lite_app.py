@@ -5502,7 +5502,8 @@ def _start_turn(who, name, text, image_path=None, new=False, t_override=None, lo
     jid = grant.split(":")[-1] if grant else uuid.uuid4().hex[:12]
     ch = Channel("pending")
     ch.quiet = quiet
-    JOBS[jid] = {"ch": ch, "done": False, "session": None, "brief": {}, "error": None}
+    job = {"ch": ch, "done": False, "session": None, "brief": {}, "error": None}
+    JOBS[jid] = job
 
     def run():
         t0 = time.time()
@@ -5511,22 +5512,22 @@ def _start_turn(who, name, text, image_path=None, new=False, t_override=None, lo
                 with chat_lock(sid or who):
                     waited = time.time() - t0
                     if waited > 5:    # only behind this chat's own last turn now (5 Nov 2026)
-                        print(f"turn {sid or who} {JOBS[jid].get('tool') or 'turn'}: waited {waited:.0f}s behind this "
+                        print(f"turn {sid or who} {job.get('tool') or 'turn'}: waited {waited:.0f}s behind this "
                               "chat's last turn", flush=True)
                     _, s = handle(who, name, text, image_path=image_path, ch=ch, new=new, t_override=t_override, sid=sid, project=project)
             else:   # live voice answers: no AI call, never wait behind a slow concept turn
                 _, s = handle(who, name, text, image_path=image_path, ch=ch, new=new, t_override=t_override, sid=sid, project=project)
-            JOBS[jid].update(session=s["id"], brief=s["brief"])
+            job.update(session=s["id"], brief=s["brief"])
             took = time.time() - t0
             if took > (150 if lock else 8):
-                print(f"turn {s['id']} {JOBS[jid].get('tool') or 'turn'}: took {took:.0f}s", flush=True)
+                print(f"turn {s['id']} {job.get('tool') or 'turn'}: took {took:.0f}s", flush=True)
         except Exception as e:
-            JOBS[jid]["error"] = str(e)[:300]
+            job["error"] = str(e)[:300]
             ch.out.append({"type": "text", "text": "Today's AI budget for SDI Live is used up, so I've stopped - nothing more will be "
                            "spent today. Ask Muhammad to raise the limit if you need more." if isinstance(e, BudgetStop) else
                            f"Sorry - something went wrong ({str(e)[:150]})."})
         finally:
-            JOBS[jid]["done"] = True
+            job["done"] = True
     start_brief_worker(run)
     return jid
 
@@ -7007,9 +7008,14 @@ def api_avatar(key):
     import characters
     k = characters.key(key)
     p = os.path.join(HERE, "brand", "avatars", f"{k}.png")
+    if not os.path.isfile(p):
+        p = os.path.join(HERE, "brand", "studio_portraits", f"{k}.png")
     if k != re.sub(r"[^a-z]", "", str(key).lower()) or not os.path.isfile(p):
         abort(404)
-    return send_file(p, mimetype="image/png", max_age=86400)
+    response = send_file(p, mimetype="image/png", max_age=86400)
+    if os.path.basename(os.path.dirname(p)) == "studio_portraits":
+        response.headers["X-SDI-Portrait-Rig"] = k + "-v1"
+    return response
 
 
 @app.route("/api/characters")

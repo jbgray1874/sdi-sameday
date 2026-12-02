@@ -245,6 +245,8 @@ def test_issue_selected_option_and_revise_price(call, tmp_path, monkeypatch, ret
     assert Path(files["client pack"]).parent.name == "Client"
     assert Path(files["costing data"]).parent.name == "Internal"
     data = json.loads(Path(files["costing data"]).read_text(encoding="utf-8"))
+    assert "data:image/jpeg;base64," in Path(files["scale model"]).read_text(encoding="utf8")
+    assert Path(files["scale model"]).name.encode() in Path(files["client pack"]).read_bytes()
     assert data["render"] == str(other) and data["option"] == "B"
     assert data["brief"]["client"] == retailer
     assert data["model"]["size"] == [1829, 610, 457]
@@ -301,3 +303,37 @@ def test_hero_and_model_survive_photographic_gallery(tmp_path, monkeypatch):
     assert not any(path in (visuals[0]["path"], visuals[-1]["path"]) for _, path in painted)
     assert any(page > 2 and path == visuals[2]["path"] for page, path in painted)
     assert any("_model_front.png" in path for _, path in painted)
+
+
+def test_studio_portraits_and_custom_priority(tmp_path, monkeypatch):
+    root = harness.WORK / "brief_lite"
+    import shutil
+    shutil.copytree(root / "brand" / "studio_portraits", tmp_path / "brand" / "studio_portraits")
+    monkeypatch.setattr(L, "HERE", str(tmp_path))
+    client = L.app.test_client()
+    for key in ("sid", "beth", "ray", "isla"):
+        response = client.get("/api/avatar/" + key)
+        assert response.status_code == 200 and response.data.startswith(b"\x89PNG")
+        assert response.headers.get("X-SDI-Portrait-Rig") == key + "-v1"
+    custom = tmp_path / "brand" / "avatars"
+    custom.mkdir()
+    override = (tmp_path / "brand" / "studio_portraits" / "beth.png").read_bytes()
+    (custom / "sid.png").write_bytes(override)
+    (custom / "ray.png").write_bytes(override)
+    installed = client.get("/api/avatar/ray")
+    assert installed.data == override and "X-SDI-Portrait-Rig" not in installed.headers
+    custom_sid = client.get("/api/avatar/sid")
+    assert custom_sid.data == override and "X-SDI-Portrait-Rig" not in custom_sid.headers
+    assert client.get("/api/avatar/unknown").status_code == 404
+
+def test_component_finishes_follow_each_brief():
+    import model3d
+    brief = {"size":"1550 x 900 x 500 mm", "shelves":"three shelves", "materials":"MDF",
+             "colours_graphics":"Navy sides, birch shelves and header in white with a red logo."}
+    model = model3d.model(brief)
+    parts = {p["name"]: p["colour"] for p in model["parts"]}
+    assert model["shelves"] == 3 and parts["right side"] == "#203349"
+    assert parts["shelf 2"] == "#DBC39D" and parts["header"] == "#F4F4F2"
+    brief["colours_graphics"] = "Header in #395547, white sides."
+    changed = {p["name"]: p["colour"] for p in model3d.model(brief)["parts"]}
+    assert changed["header"] == "#395547" and changed["left side"] == "#F4F4F2"

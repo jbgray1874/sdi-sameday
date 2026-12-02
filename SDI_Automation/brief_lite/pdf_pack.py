@@ -538,7 +538,7 @@ def _client_logo(session):
     return None
 
 
-def client_sheet(session, visuals, out_dir, estimate=None, markup_pct=None, story=None, model=None):
+def client_sheet(session, visuals, out_dir, estimate=None, markup_pct=None, story=None, model=None, with_viewer=False):
     """The client pack (client_pack.py, 21 Nov 2026 - it was one page): the chosen render and its concept GA, the views
     of that design, the design story, the specification, the indicative budget (only with SDI's markup set) and next
     steps. Never past SDI work for other clients."""
@@ -574,7 +574,7 @@ def client_sheet(session, visuals, out_dir, estimate=None, markup_pct=None, stor
     path = _safe_output(out_dir, f"Concept_{_slug(client)}_{_slug(session.get('id'))}_{lab}.pdf")
     client_pack.build(path, session, render.get("path"), ga=(ga or {}).get("path"), views=views, model=model, story=story,
                       est=estimate, markup_pct=markup_pct, client_logo=_client_logo(session), sdi_logo=BRAND_LOGO,
-                      today=today())
+                      today=today(), viewer_name=(os.path.splitext(os.path.basename(path))[0] + "_3D.html") if with_viewer and model else None)
     return path
 
 
