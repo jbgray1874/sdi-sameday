@@ -1211,41 +1211,61 @@ body:not(.branded) .main.live-blur .vstage{background:var(--stone)}
 /* 2 Dec 2026 (James: "make the whole screen black and put the red piles of perforated steel at the edges of the main
    screen instead of the little embedded image ... we are sdi in black writing with a white background in the little
    circle"). Only while the welcome is showing - a chat keeps its usual light page. */
-.main:has(.hero){background:#0E0E0C}
-.main:has(.hero) .wm{display:none}
-.main:has(.hero)::before,.main:has(.hero)::after{content:"";position:absolute;bottom:0;z-index:0;pointer-events:none;
+body:not(.wlight) .main:has(.hero){background:#0E0E0C}
+body:not(.wlight) .main:has(.hero) .wm{display:none}
+body:not(.wlight) .main:has(.hero)::before,body:not(.wlight) .main:has(.hero)::after{content:"";position:absolute;bottom:0;z-index:0;pointer-events:none;
  background-repeat:no-repeat;background-size:100% auto;animation:steelIn 1.1s cubic-bezier(.2,.8,.2,1) both}
-.main:has(.hero)::before{left:0;width:clamp(110px,13vw,250px);height:100%;background-image:url(/pwa/sdi-steel-left.jpg?v=1);
+body:not(.wlight) .main:has(.hero)::before{left:0;width:clamp(110px,13vw,250px);height:100%;background-image:url(/pwa/sdi-steel-left.jpg?v=1);
  background-position:left bottom}
-.main:has(.hero)::after{right:0;width:clamp(200px,24vw,460px);height:100%;background-image:url(/pwa/sdi-steel-right.jpg?v=1);
+body:not(.wlight) .main:has(.hero)::after{right:0;width:clamp(200px,24vw,460px);height:100%;background-image:url(/pwa/sdi-steel-right.jpg?v=1);
  background-position:right bottom}
 @keyframes steelIn{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){.main:has(.hero)::before,.main:has(.hero)::after{animation:none}}
-.hero-art::before,.hero-art .ha-arc{display:none}
-.hero-art{right:0;top:-10px;width:170px;height:170px}
-.ha-circle{right:12px;top:0;width:142px;height:142px;background:#fff url(/pwa/sdi-mark-white.png?v=1) center/100% 100% no-repeat;
+@media (prefers-reduced-motion:reduce){body:not(.wlight) .main:has(.hero)::before,body:not(.wlight) .main:has(.hero)::after{animation:none}}
+body:not(.wlight) .hero-art::before,body:not(.wlight) .hero-art .ha-arc{display:none}
+body:not(.wlight) .hero-art{right:0;top:-10px;width:170px;height:170px}
+body:not(.wlight) .ha-circle{right:12px;top:0;width:142px;height:142px;background:#fff url(/pwa/sdi-mark-white.png?v=1) center/100% 100% no-repeat;
  box-shadow:0 14px 40px -10px rgba(0,0,0,.7)}
-.ha-dots{right:110px;top:70px;width:110px;height:110px;z-index:-1}
-.main:has(.hero) .eyebrow{color:#E9E7E1}
-.main:has(.hero) .hero h1{color:#fff}
-.main:has(.hero) .hero p{color:#B9B7B0}
-.main:has(.hero) .how{color:#B9B7B0;position:relative;z-index:1}
-.main:has(.hero) .how span,.main:has(.hero) .hint{text-shadow:0 0 6px #0E0E0C,0 0 14px #0E0E0C,0 0 2px #0E0E0C}
-.main:has(.hero) .hint{color:#8C8A84}
-.main:has(.hero) .exb:not(.brand-on){background:#1C1C1A;border-color:#33332F;color:#fff}
-.main:has(.hero) .exb:not(.brand-on) b{color:#fff}
-.main:has(.hero) .exb:not(.brand-on) .exd{color:#B9B7B0}
-.main:has(.hero) .pp{background:#1C1C1A;border-color:#33332F;color:#fff}
-.main:has(.hero) .pp small{color:#B9B7B0}
-.main:has(.hero) .comp .box{box-shadow:0 18px 50px -14px rgba(0,0,0,.8)}
+body:not(.wlight) .ha-dots{right:110px;top:70px;width:110px;height:110px;z-index:-1}
+body:not(.wlight) .main:has(.hero) .eyebrow{color:#E9E7E1}
+body:not(.wlight) .main:has(.hero) .hero h1{color:#fff}
+body:not(.wlight) .main:has(.hero) .hero p{color:#B9B7B0}
+body:not(.wlight) .main:has(.hero) .how{color:#B9B7B0;position:relative;z-index:1}
+body:not(.wlight) .main:has(.hero) .how span,body:not(.wlight) .main:has(.hero) .hint{text-shadow:0 0 6px #0E0E0C,0 0 14px #0E0E0C,0 0 2px #0E0E0C}
+body:not(.wlight) .main:has(.hero) .hint{color:#8C8A84}
+body:not(.wlight) .main:has(.hero) .exb:not(.brand-on){background:#1C1C1A;border-color:#33332F;color:#fff}
+body:not(.wlight) .main:has(.hero) .exb:not(.brand-on) b{color:#fff}
+body:not(.wlight) .main:has(.hero) .exb:not(.brand-on) .exd{color:#B9B7B0}
+body:not(.wlight) .main:has(.hero) .pp{background:#1C1C1A;border-color:#33332F;color:#fff}
+body:not(.wlight) .main:has(.hero) .pp small{color:#B9B7B0}
+body:not(.wlight) .main:has(.hero) .comp .box{box-shadow:0 18px 50px -14px rgba(0,0,0,.8)}
 @media (max-width:820px){
- .main:has(.hero) .comp{background:linear-gradient(to top,#0E0E0C 70%,transparent)}
- .main:has(.hero)::before{display:none}
- .main:has(.hero)::after{bottom:84px;width:100%;height:190px;background-size:auto 100%;opacity:.9}
- .hero-art{right:0;top:0;width:76px;height:76px}
- .ha-circle{right:2px;top:0;width:64px;height:64px}
- .ha-dots{right:48px;top:30px;width:48px;height:48px}}
+ body:not(.wlight) .main:has(.hero) .comp{background:linear-gradient(to top,#0E0E0C 70%,transparent)}
+ body:not(.wlight) .main:has(.hero)::before{display:none}
+ body:not(.wlight) .main:has(.hero)::after{bottom:84px;width:100%;height:190px;background-size:auto 100%;opacity:.9}
+ body:not(.wlight) .hero-art{right:0;top:0;width:76px;height:76px}
+ body:not(.wlight) .ha-circle{right:2px;top:0;width:64px;height:64px}
+ body:not(.wlight) .ha-dots{right:48px;top:30px;width:48px;height:48px}}
+
+/* 3 Dec 2026 (James: "can we do a switch between white and black modes? not sure about this design"): the welcome's own
+   switch - black (with the red steel) or white (with the pegboard photo, as before). Remembered on this device only. */
+.wtoggle{margin-top:18px;display:inline-flex;align-items:center;gap:8px;padding:7px 14px 7px 8px;border-radius:999px;font:600 12.5px/1 var(--sans);
+ background:transparent;border:1px solid var(--line);color:var(--ink2);cursor:pointer;position:relative;z-index:1}
+.wtoggle i{width:30px;height:18px;border-radius:999px;background:#0E0E0C;position:relative;flex:none;box-shadow:inset 0 0 0 1px #0E0E0C}
+.wtoggle i::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:left .2s}
+body:not(.wlight) .wtoggle{border-color:#3A3A36;color:#E9E7E1}
+body:not(.wlight) .wtoggle i{background:#fff;box-shadow:inset 0 0 0 1px #fff}
+body:not(.wlight) .wtoggle i::after{left:14px;background:var(--coral)}
+.wtoggle:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+@media (min-width:821px){.hero .wtoggle{display:none}}       /* on a computer the switch is in the menu */
+/* the white welcome on a laptop-sized screen: the photo smaller and the heading kept clear of it */
+@media (min-width:821px) and (max-width:1500px){
+ body.wlight .hero-art{width:250px;height:230px}
+ body.wlight .hero-art::before{width:220px;height:166px;right:14px}
+ body.wlight .ha-circle{top:120px;width:84px;height:84px}
+ body.wlight .ha-dots{right:160px}
+ body.wlight .hero h1,body.wlight .hero p{margin-right:230px}}
 </style></head><body>
+<script>try{if(localStorage.getItem("sdi.welcome")==="light")document.body.classList.add("wlight")}catch(e){}</script>
 <div class="app">
  <aside class="rail" id="rail">
   <div class="brand"><svg class="sdiwm" role="img" aria-label="we.are.sdi" viewBox="0 0 950 169" fill="none" xmlns="http://www.w3.org/2000/svg"> <path d="M158.91 36.77L135.38 114.85C133.11 122.35 130.44 133.08 129.13 138.46C127.99 133.14 125.68 122.65 123.77 115.37L103.18 36.77H80.96L59.63 115.36C57.71 122.53 55.26 133.19 54.05 138.53C52.76 133.17 50.13 122.39 48.03 114.86L25.72 36.77H2.41L42.88 164.18H64.81L86.14 87.54C88.19 80.21 90.50 70.16 91.68 64.87C92.79 70.16 94.97 80.21 97.02 87.54L118.11 164.18H139.79L181.49 36.77H158.91Z" fill="currentColor"/> <path d="M198.24 89.38C201.71 65.09 215.39 51.20 235.90 51.20C257.02 51.20 269.94 65.10 271.47 89.38H198.24ZM235.90 33.62C200.84 33.62 175.40 61.79 175.40 100.60C175.40 140.03 200.78 167.57 237.12 167.57C266.09 167.57 286.10 151.90 292.02 124.58L292.29 123.33H271.03L270.83 124.10C266.63 140.41 254.98 149.03 237.12 149.03C214.60 149.03 199.56 132.66 197.67 106.23H294.71V105.20C294.71 61.05 272.18 33.62 235.90 33.62Z" fill="currentColor"/> <path d="M423.09 99.34V116.84C423.09 129.47 413.09 149.51 386.25 149.51C374.76 149.51 361.06 146.03 361.06 129.45C361.06 111.98 374.55 109.01 395.10 106.47C405.22 105.35 416.17 102.54 423.09 99.34ZM442.87 145.21V75.14C442.87 48.07 427.17 34.35 396.20 34.35C365.32 34.35 345.88 50.57 344.19 77.74L344.13 78.84H365.11L365.18 77.89C366.61 59.68 376.54 51.20 396.44 51.20C413.72 51.20 422.85 58.47 422.85 72.23C422.85 84.77 413.6 87.91 394.16 89.87C365.81 92.71 338.12 98.13 338.12 129.93C338.12 152.21 355.49 166.60 382.36 166.60C399.06 166.60 412.19 160.66 422.44 148.45C422.81 156.82 424.03 161.37 426.55 163.88L426.85 164.18H447.48V161.87L447.02 161.56C445.35 160.45 442.87 154.48 442.87 145.21Z" fill="currentColor"/> <path d="M544.01 89.38C547.48 65.09 561.16 51.20 581.67 51.20C602.79 51.20 615.71 65.10 617.24 89.38H544.01ZM581.67 33.62C546.61 33.62 521.17 61.79 521.17 100.60C521.17 140.03 546.55 167.57 582.89 167.57C611.86 167.57 631.87 151.90 637.79 124.58L638.05 123.33H616.80L616.60 124.10C612.40 140.41 600.74 149.03 582.89 149.03C560.37 149.03 545.33 132.66 543.44 106.23H640.48V105.20C640.48 61.05 617.95 33.62 581.67 33.62Z" fill="currentColor"/> <path d="M851.70 149.27C829.69 149.27 816.56 131.25 816.56 101.08C816.56 71.21 829.93 52.65 851.46 52.65C875.53 52.65 890.48 71.21 890.48 101.08C890.48 143.01 866.18 149.27 851.70 149.27ZM889.27 52.95C880.17 40.79 866.17 33.86 850.48 33.86C816.91 33.86 794.35 60.78 794.35 100.84C794.35 141.52 816.57 167.82 850.97 167.82C867.23 167.82 879.13 162.36 889.27 150.19V164.18H910.99V0.13H889.27V52.95Z" fill="currentColor"/> <path d="M927.14 164.18H948.86V36.77H927.14V164.18Z" fill="currentColor"/> <path d="M927.14 21.26H948.86V0.13H927.14V21.26Z" fill="currentColor"/> <path d="M743.39 88.19C721.16 83.70 710.47 80.99 710.47 68.59C710.47 57.85 719.30 51.68 734.69 51.68C752.84 51.68 761.39 58.52 763.28 74.53L763.39 75.44H785.61L785.47 74.29C782.35 48.00 764.95 34.11 735.17 34.11C706.25 34.11 688.99 47.36 688.99 69.56C688.99 98.35 713.23 103.33 736.66 108.15C761.03 113.28 768.61 116.91 768.61 129.69C768.61 142.31 758.63 149.27 740.51 149.27C719.61 149.27 708.61 141.22 705.88 123.95L705.74 123.08H683.49L683.60 124.21C686.30 152.33 706.34 167.81 740.03 167.81C771.68 167.81 790.58 153.20 790.58 128.72C790.58 97.71 765.51 92.65 743.39 88.19Z" fill="currentColor"/> <path d="M525.69 57.69V37.10L525.04 36.85C522.56 35.85 520.48 35.32 516.64 35.32C502.33 35.32 488.73 42.98 479.81 55.94V36.77H458.08V164.18H479.81V93.57C479.81 69.25 497.61 56.53 515.19 56.53C519.06 56.53 520.87 56.78 523.60 57.69H525.69Z" fill="currentColor"/> <path d="M304.43 145.84H322.87V164.15H304.43V145.84Z" fill="currentColor"/> <path d="M650.64 145.69H669.08V164.00H650.64V145.69Z" fill="currentColor"/> </svg><div class="prodname"><i class="ydot"></i>Live</div></div>
@@ -1259,6 +1279,7 @@ body:not(.branded) .main.live-blur .vstage{background:var(--stone)}
    <a class="sn" data-v="images" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg><span>Images</span></a>
    <a class="sn" href="documents/" target="_blank" rel="noopener"><svg class="svgi" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7V5h7l2 2h9v12H3z"/></svg><span>Job documents</span></a>
    <a class="sn" data-v="docs" href="#"><svg class="svgi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg><span>Sheets &amp; PDFs</span></a>
+   <a class="sn" id="wmode" href="#" role="button"><svg class="svgi" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg><span>White welcome screen</span></a>
   </nav>
   <div class="rlab rlabp">Spaces <button id="adds" title="New Space - a library of photos that inspires every concept">＋</button></div>
   <div class="spl" id="spl"></div>
@@ -2686,6 +2707,16 @@ const EX=[["🔧","TTI · Milwaukee wall bay","TTI want a Milwaukee power tool w
  ["💄","Boots · No7 gondola end","Boots want a lit gondola end for the No7 skincare aisle, 2000 high 1330 wide 450 deep, 4 shelves, white RAL 9003 powder coat with an oak shelf edge, backlit No7 header and a tester tray on the bottom shelf"],
  ["🧺","M&S · food hall FSDU","M&S want a free-standing FSDU for the food hall entrance, 1600 high 800 wide 500 deep, natural Davos oak with a black RAL 9005 frame, 3 shelves for gift hampers, flat-packed for 300 stores"],
  ["🍫","Lindt · premium counter","Lindt want a premium counter display for Selfridges food hall, 800 high 500 wide 400 deep, black acrylic with gold trim, holding gold bunnies and truffle boxes"]];
+// 3 Dec 2026 (James: "can we do a switch between white and black modes?"): the welcome black (red steel) or white
+// (pegboard photo), from the menu on a computer or under the cards on a phone. Remembered on this device only.
+function welcomeMode(light,quiet){document.body.classList.toggle("wlight",light);
+ if(!quiet){try{localStorage.setItem("sdi.welcome",light?"light":"dark")}catch(e){}}
+ const label=light?"Black welcome screen":"White welcome screen";
+ document.querySelectorAll("#wmode span,.wtoggle span").forEach(x=>x.textContent=label);
+ document.querySelectorAll(".wtoggle").forEach(x=>x.setAttribute("aria-pressed",String(!light)))}
+document.addEventListener("click",e=>{const m=e.target.closest&&e.target.closest("#wmode");if(!m)return;e.preventDefault();e.stopPropagation();
+ welcomeMode(!document.body.classList.contains("wlight"))},true);
+welcomeMode(document.body.classList.contains("wlight"),true);
 function hero(){const d=document.createElement("div");d.className="hero";
  // 7 Nov 2026 (James: "much more in keeping with the SDI branding"): the we.are.sdi look - an eyebrow over a thin line,
  // a light serif statement, numbered cards with a round arrow, and the site's yellow halftone circle behind it all
@@ -2698,7 +2729,10 @@ function hero(){const d=document.createElement("div");d.className="hero";
  const hr=new Date().getHours(),part=hr<12?"Good morning":hr<17?"Good afternoon":"Good evening";
  d.innerHTML=`${art}<div class="eyebrow">${part}${me?`, ${esc(me)}`:""}</div><h1>${me?`Hi ${esc(me)}.<br>`:""}What does the client want?</h1><p>Describe the brief like you would to a colleague. I can find similar SDI jobs, show their costs and use your dimensions to shape the concept.</p>
  <div class="ex">${EX.map(([i,h,p],n)=>`<button class="exb" data-n="${n}"><span class="exn">0${n+1}</span><b>${h}</b><span class="exd">${esc(p.slice(0,118))}…</span><i class="go" aria-hidden="true"></i></button>`).join("")}</div>
- <div class="how"><span><b>1.</b> SDI history first.</span><span><b>2.</b> Review the dimensions.</span><span><b>3.</b> Two directions.</span><span><b>4.</b> GA of the one you pick.</span><span><b>5.</b> Client sheet + full pack.</span></div>`;
+ <div class="how"><span><b>1.</b> SDI history first.</span><span><b>2.</b> Review the dimensions.</span><span><b>3.</b> Two directions.</span><span><b>4.</b> GA of the one you pick.</span><span><b>5.</b> Client sheet + full pack.</span></div>
+ <button class="wtoggle" type="button"><i aria-hidden="true"></i><span></span></button>`;
+ {const t=d.querySelector(".wtoggle");if(t)t.onclick=()=>welcomeMode(!document.body.classList.contains("wlight"))}
+ welcomeMode(document.body.classList.contains("wlight"),true)
  // An example card puts its brief in the box, ready to send or change. It said nothing about it, so a click looked
  // like it did nothing (9 Nov 2026); now the box is brought into view and it says so.
  log.appendChild(d);d.querySelectorAll(".exb").forEach(b=>b.onclick=()=>{t.value=EX[+b.dataset.n][2];t.dispatchEvent(new Event("input"));
