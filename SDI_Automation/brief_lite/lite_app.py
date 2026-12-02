@@ -7857,10 +7857,10 @@ def with_prefix(text, p):
 @app.route("/pwa/<name>")
 def pwa_file(name):
     if name not in ("manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png", "mark.png", "lockup.png", "offline.html",
-                    "sdi-mark.png"):     # 2 Dec 2026: the stacked we.are.sdi mark in its black dot, on the welcome
+                    "sdi-mark.png", "sdi-pegboard.jpg"):     # 2 Dec 2026: the stacked we.are.sdi mark in its black dot, on the welcome
         abort(404)
     mt = ("application/manifest+json" if name.endswith(".webmanifest") else
-          "text/html" if name.endswith(".html") else "image/png")
+          "text/html" if name.endswith(".html") else "image/jpeg" if name.endswith(".jpg") else "image/png")
     p = _prefix()
     if p and name == "manifest.webmanifest":     # installed from the phone: it opens at /sameday/, not the portal's root
         m = json.load(open(os.path.join(HERE, "pwa", name), encoding="utf-8"))
