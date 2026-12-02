@@ -187,6 +187,12 @@ def _scan(con, limit):
                 except Exception as e:
                     rec, status = {}, f"error: {str(e)[:80]}"
                     bad += 1
+                    # 2 Dec 2026 (the rehearsal rebuild: 3,196 errors in 3,400 sheets read): a sheet that can't be read
+                    # this time keeps the entry it had - a good past estimate is never replaced by an empty error row
+                    if con.execute("SELECT 1 FROM estimates WHERE path=? AND status='ok'", (index_path,)).fetchone():
+                        if bad <= 5 or bad % 200 == 0:
+                            print(f"  kept the previous entry for {os.path.basename(path)}: {status}", flush=True)
+                        continue
                 m = next((x for x in (JOB.search(s) for s in (str(rec.get("drawing_no") or ""), jobf, fn)) if x), None)
                 con.execute("INSERT OR REPLACE INTO estimates VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
                     index_path, mt, year, client, jobf, fn, m.group(1) if m else None,

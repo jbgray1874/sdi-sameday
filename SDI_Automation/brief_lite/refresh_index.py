@@ -117,6 +117,16 @@ def check_jobs(candidate, live):
     return problems
 
 
+def _ok(path):
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(estimates)")}
+        where = "status='ok' AND unit_cost > 0" if "status" in cols else "unit_cost > 0"
+        return con.execute(f"SELECT COUNT(*) FROM estimates WHERE {where}").fetchone()[0]
+    finally:
+        con.close()
+
+
 def check_estimates(candidate, live):
     problems = []
     try:
@@ -127,6 +137,11 @@ def check_estimates(candidate, live):
         n_live = _rows(live, "estimates")
         if n_new < 0.95 * n_live:
             problems.append(f"the new estimates index has {n_new} sheets, the live one {n_live} - more than 5% fewer")
+        # 2 Dec 2026: rows alone don't show a rebuild that read nothing - count the PRICED estimates too
+        ok_new, ok_live = _ok(candidate), _ok(live)
+        if ok_new < 0.98 * ok_live:
+            problems.append(f"the new estimates index has {ok_new} priced estimates, the live one {ok_live} - "
+                            "sheets failed to read (see 'errors' above)")
     con = sqlite3.connect(f"file:{candidate}?mode=ro", uri=True)
     try:
         for c in _cases().get("estimates") or []:
