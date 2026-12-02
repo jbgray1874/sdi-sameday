@@ -1167,6 +1167,11 @@ body:not(.branded) .main.live-blur .vstage{background:var(--stone)}
 .hero-art .ha-arc{border-color:rgba(217,80,63,.55)}
 .eyebrow::after{background:var(--coral)}
 .exb .exn{color:var(--coral)}
+.exb.brand-on{border-top:4px solid var(--cb1)}
+.exb.brand-on .exn{color:var(--cb1)}
+.exb.brand-on .go{background:var(--cb1)}
+.exb.brand-on:hover{border-color:var(--cb1)}
+.exb .exlogo{position:absolute;top:14px;right:16px;max-width:84px;max-height:28px;object-fit:contain}
 .how b{color:var(--coral)}
 .exb:hover{border-color:var(--coral)}
 .brand .ydot{background:var(--coral);animation:sdiOnAir 2.6s ease-in-out infinite}
@@ -2604,7 +2609,22 @@ function hero(){const d=document.createElement("div");d.className="hero";
  // An example card puts its brief in the box, ready to send or change. It said nothing about it, so a click looked
  // like it did nothing (9 Nov 2026); now the box is brought into view and it says so.
  log.appendChild(d);d.querySelectorAll(".exb").forEach(b=>b.onclick=()=>{t.value=EX[+b.dataset.n][2];t.dispatchEvent(new Event("input"));
-  try{t.scrollIntoView({block:"nearest",behavior:"smooth"})}catch(e){}t.focus();toast("Example brief added below. Press the arrow to start it, or change it first.")})}
+  try{t.scrollIntoView({block:"nearest",behavior:"smooth"})}catch(e){}t.focus();toast("Example brief added below. Press the arrow to start it, or change it first.")});
+ brandCards(d)}
+// 2 Dec 2026 (James: "for the jobs we have for Tesco, etc. where the badges appear on the start screen, can we colour them
+// with the branding of the client and also use their logo"): each example card asks /api/brand for its client - the same
+// colours and logos a call uses once the brand is said - and wears them: a top bar, the number and the arrow in the
+// client's colour, and their logo in the corner. A card whose client isn't known stays as it is.
+const BRAND_CACHE={};
+function brandFor(name){if(!name)return Promise.resolve(null);
+ return BRAND_CACHE[name]||(BRAND_CACHE[name]=fetch("/api/brand?name="+encodeURIComponent(name)).then(r=>r.ok?r.json():null).catch(()=>null))}
+function brandCards(root){root.querySelectorAll(".exb").forEach(async b=>{
+ const [who,what]=String(EX[+b.dataset.n][1]).split(" · ");const tries=[who,(what||"").split(" ")[0]].filter(Boolean);
+ let pick=null;for(const n of tries){const j=await brandFor(n);if(j&&j.c1&&(!pick||(!pick.logo&&j.logo)))pick=j;if(pick&&pick.logo)break}
+ if(!pick||!b.isConnected)return;
+ b.style.setProperty("--cb1",pick.c1);b.classList.add("brand-on");
+ if(pick.logo&&!b.querySelector(".exlogo")){const im=new Image();im.className="exlogo";im.alt=pick.name||"";im.src=pick.logo;
+  im.onerror=()=>im.remove();b.appendChild(im)}})}
 // ---------- projects, like ChatGPT: a space per person, chats (briefs) inside, + for a new one
 let project=null,projects=[],adding=false,myProject=null;const more={};let openP=new Set();
 // A new chat is the signed-in person's own; the + beside someone else's name is still there for briefing in their space.
