@@ -34,7 +34,7 @@ def main(argv=None):
     ap.add_argument("--brief", default="")
     a = ap.parse_args(argv)
     import estimate_lite_engine as ele
-    plan = json.load(open(a.plan, encoding="utf-8"))
+    plan = json.load(open(a.plan, encoding="utf-8-sig"))   # PowerShell 5 writes a byte-order mark
     print(f"Engine folder: {ele.engine_dir()}   Python: {ele.engine_python()}")
     res, why = ele.run(plan, a.brief, [a.qty])
     if not res:
