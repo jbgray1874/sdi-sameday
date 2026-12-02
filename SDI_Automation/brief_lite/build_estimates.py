@@ -149,7 +149,9 @@ def main(limit=None):
 
 
 def _scan(con, limit):
-    known = {p: m for p, m in con.execute("SELECT path, mtime FROM estimates")}
+    # 2 Dec 2026: a sheet that failed to read last time (the server had no .xls reader) is read again, changed or not
+    known = {p: m for p, m, st in con.execute("SELECT path, mtime, COALESCE(status, '') FROM estimates")
+             if not str(st).startswith("error")}
     n = done = bad = 0
     t0 = time.time()
     root = real(ROOT)

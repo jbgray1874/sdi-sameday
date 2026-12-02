@@ -5300,6 +5300,27 @@ class CheckedIndexRefreshTests(unittest.TestCase):
             with closing(b.db()) as con:
                 self.assertEqual(con.execute("SELECT path FROM estimates").fetchall(), [(str(mapped / relative),)])
 
+    def test_a_sheet_that_failed_before_is_read_again(self):
+        """2 Dec 2026: the server had no .xls reader, so 5,242 sheets were saved as errors - once the reader is
+        installed they must be read again, though their files haven't changed."""
+        import build_estimates as b
+        from contextlib import closing
+        from unittest.mock import patch
+        root = self.dir / "K"
+        sheet = root / "2026" / "M&S" / "12201" / "12201-13-01.xls"
+        sheet.parent.mkdir(parents=True)
+        sheet.touch()
+        mt = os.path.getmtime(sheet)
+        with patch.object(b, "ROOT", str(root)), patch.object(b, "real", return_value=str(root)), \
+                patch.object(b, "DB", str(self.dir / "knowledge.db")), \
+                patch.object(b, "rows_xls", return_value=([], None)) as read:
+            with closing(b.db()) as con:
+                con.execute("INSERT INTO estimates(path, mtime, status) VALUES (?,?,?)",
+                            (str(sheet), mt, "error: No module named 'xlrd'"))
+                con.commit()
+            b.main()
+            read.assert_called_once_with(str(sheet))
+
     def test_estimates_built_beside_and_swapped_only_when_sound(self):
         import build_estimates
         from unittest.mock import patch

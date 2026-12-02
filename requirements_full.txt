@@ -49,6 +49,7 @@ olefile==0.47
 onnxruntime==1.30.0
 openai==3.22.1
 openpyxl==3.1.5
+xlrd==2.0.1          # old .xls estimate sheets on K: (2 Dec 2026: the server had none, so ~5,000 past estimates were unread)
 packaging==26.3
 pillow==12.2.0
 propcache==0.5.4
