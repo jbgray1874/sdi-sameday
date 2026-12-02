@@ -1167,11 +1167,19 @@ body:not(.branded) .main.live-blur .vstage{background:var(--stone)}
 .hero-art .ha-arc{border-color:rgba(217,80,63,.55)}
 .eyebrow::after{background:var(--coral)}
 .exb .exn{color:var(--coral)}
-.exb.brand-on{border-top:4px solid var(--cb1)}
-.exb.brand-on .exn{color:var(--cb1)}
-.exb.brand-on .go{background:var(--cb1)}
-.exb.brand-on:hover{border-color:var(--cb1)}
-.exb .exlogo{position:absolute;top:14px;right:16px;max-width:84px;max-height:28px;object-fit:contain}
+/* 2 Dec 2026 (James: "not good enough - we need their logo and brand design also"): a full brand card - the client's
+   main colour fills it, their logo sits on a white plaque, their second colour runs along the foot. */
+.exb.brand-on{background:var(--cb1);border-color:var(--cb1);color:var(--cbt);box-shadow:inset 0 -6px 0 var(--cb2),0 14px 30px -16px rgba(14,14,12,.45)}
+.exb.brand-on b{color:var(--cbt)}
+.exb.brand-on .exd{color:var(--cbt);opacity:.8}
+.exb.brand-on .exn{color:var(--cbt);opacity:.75;min-height:40px;display:flex;align-items:center;margin-top:-6px}
+.exb.brand-on .go{background:var(--cbt)}.exb.brand-on .go::after{color:var(--cb1)}
+.exb.brand-on:hover{border-color:var(--cb2);box-shadow:inset 0 -6px 0 var(--cb2),0 24px 50px -18px rgba(14,14,12,.55)}
+.exb.brand-on:hover .go{background:var(--cbt)}
+.exb .explaque{position:absolute;top:12px;right:14px;height:40px;max-width:118px;padding:6px 10px;border-radius:10px;background:#fff;
+ display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.exb .explaque img{max-width:98px;max-height:28px;object-fit:contain;display:block}
+.exb .explaque span{font:800 14px/1 var(--sans);letter-spacing:.02em;color:var(--cb1);white-space:nowrap}
 .how b{color:var(--coral)}
 .exb:hover{border-color:var(--coral)}
 .brand .ydot{background:var(--coral);animation:sdiOnAir 2.6s ease-in-out infinite}
@@ -2622,9 +2630,15 @@ function brandCards(root){root.querySelectorAll(".exb").forEach(async b=>{
  const [who,what]=String(EX[+b.dataset.n][1]).split(" · ");const tries=[who,(what||"").split(" ")[0]].filter(Boolean);
  let pick=null;for(const n of tries){const j=await brandFor(n);if(j&&j.c1&&(!pick||(!pick.logo&&j.logo)))pick=j;if(pick&&pick.logo)break}
  if(!pick||!b.isConnected)return;
- b.style.setProperty("--cb1",pick.c1);b.classList.add("brand-on");
- if(pick.logo&&!b.querySelector(".exlogo")){const im=new Image();im.className="exlogo";im.alt=pick.name||"";im.src=pick.logo;
-  im.onerror=()=>im.remove();b.appendChild(im)}})}
+ const hex=c=>{const m=/^#?([0-9a-f]{6})$/i.exec(String(c||""));return m?m[1]:null};
+ const lum=c=>{const h=hex(c);if(!h)return 0;const v=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2]};
+ const c2=(pick.c2&&pick.c2.toUpperCase()!=="#1A1A1A")?pick.c2:"rgba(255,255,255,.35)";
+ b.style.setProperty("--cb1",pick.c1);b.style.setProperty("--cb2",c2);b.style.setProperty("--cbt",lum(pick.c1)>.45?"#111111":"#FFFFFF");
+ b.classList.add("brand-on");
+ if(!b.querySelector(".explaque")){const pl=document.createElement("span");pl.className="explaque";
+  const word=()=>{pl.innerHTML="";const w=document.createElement("span");w.textContent=(pick.name||who||"").toUpperCase();pl.appendChild(w)};
+  if(pick.logo){const im=new Image();im.alt=pick.name||"";im.onerror=word;im.src=pick.logo;pl.appendChild(im)}else word();
+  b.appendChild(pl)}})}
 // ---------- projects, like ChatGPT: a space per person, chats (briefs) inside, + for a new one
 let project=null,projects=[],adding=false,myProject=null;const more={};let openP=new Set();
 // A new chat is the signed-in person's own; the + beside someone else's name is still there for briefing in their space.
