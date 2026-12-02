@@ -14,6 +14,9 @@ what is new or changed since the last, so the first build may take a few nights 
     python rebuild_past_work.py --all --hours 9     the nightly task: list W:, pictures, drawings, then publish
     python rebuild_past_work.py --measure           before the first run: how many pictures are on W:, the space the
                                                     build will take, and the space free on C: (reads only)
+    python rebuild_past_work.py --data-dir D:\SDI_PastWork
+                                                    once, before the first build: keep the thumbnails and the work in
+                                                    progress on another disk (the index itself stays beside SDI Live)
     python rebuild_past_work.py --status            how far it has got (reads only)
     python rebuild_past_work.py --publish           build the new past-jobs list and swap it in if it passes the checks
     python rebuild_past_work.py --publish --accept  swap it in although the checks found differences (the first build
@@ -37,9 +40,10 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(HERE)
+SETTING = os.path.join(BASE, "studio_data", "past_work.json")   # {"data_dir": "D:\\SDI_PastWork"} - kept on the server
 WORK = os.path.join(BASE, "past_work")
 CACHE = os.path.join(WORK, "build.db")
-STAGE = os.path.join(WORK, "publish")
+STAGE = os.path.join(BASE, "past_work", "publish")  # on C: beside the live files, so the swap is a rename (~1 GB)
 THUMBS = os.path.join(BASE, "all_img_thumbs")
 LIVE_DB = os.path.join(HERE, "projects.db")
 LIVE_NPZ = os.path.join(BASE, "all_img_index.npz")
@@ -83,6 +87,37 @@ def _get(con, k, default=0):
 
 def _set(con, k, v):
     con.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (k, str(v)))
+
+
+def data_dir():
+    """Where the thumbnails and the work in progress go (2 Dec 2026: C: had 22.7 GB free - the build needs ~17 GB, so
+    they can go on another of the server's disks). None = C:\SDI_Automation as before."""
+    try:
+        return (json.load(open(SETTING, encoding="utf-8")) or {}).get("data_dir") or None
+    except (OSError, ValueError):
+        return None
+
+
+def use_data_dir(d):
+    global WORK, CACHE, THUMBS
+    if d:
+        WORK, CACHE, THUMBS = os.path.join(d, "past_work"), os.path.join(d, "past_work", "build.db"), \
+            os.path.join(d, "all_img_thumbs")
+
+
+def set_data_dir(d):
+    """Keep the thumbnails and the build's work on another disk - once, before the first build."""
+    drive = os.path.splitdrive(os.path.abspath(d))[0] + os.sep
+    if not os.path.isdir(drive):
+        print(f"STOP: there is no {drive} on this computer")
+        return 2
+    os.makedirs(d, exist_ok=True)
+    os.makedirs(os.path.dirname(SETTING), exist_ok=True)
+    with open(SETTING, "w", encoding="utf-8") as fh:
+        json.dump({"data_dir": os.path.abspath(d)}, fh)
+    print(f"The thumbnails and the build's work will be kept in {os.path.abspath(d)} "
+          f"({shutil.disk_usage(drive).free / 1e9:,.1f} GB free on {drive}). SDI Live looks there for the thumbnails.")
+    return 0
 
 
 def roots():
@@ -222,9 +257,10 @@ def encoder():
 def pictures(con, deadline, encode=None, batch=64, threads=4):
     """Thumbnails and CLIP for every listed picture not yet done - renders first, newest first."""
     import numpy as np
-    free = shutil.disk_usage(BASE).free / 1e9
+    os.makedirs(THUMBS, exist_ok=True)
+    free = shutil.disk_usage(THUMBS).free / 1e9
     if free < SPARE_GB:
-        say(f"pictures not done: only {free:.0f} GB free on the server's C: (keeping {SPARE_GB} GB spare)")
+        say(f"pictures not done: only {free:.0f} GB free where the thumbnails go ({THUMBS}; keeping {SPARE_GB} GB spare)")
         return False
     encode = encode or encoder()
     gen = _get(con, "gen_done")
@@ -394,13 +430,21 @@ def measure(root_list=None, out=print):
                         if MIN_BYTES <= b <= MAX_BYTES:
                             n, size = n + 1, size + b
             out(f"  {clients} client folders, {n:,} pictures so far ({time.time() - t0:.0f}s)")
-    need = n * PER_PICTURE_KB / 1e6
-    free = shutil.disk_usage(BASE).free / 1e9
+    on_c = n * 3.2 / 1e6                                   # the picture index, the job list and their new copies
+    need = n * PER_PICTURE_KB / 1e6 - (0 if os.path.splitdrive(THUMBS)[0] == os.path.splitdrive(BASE)[0] else on_c)
+    where = os.path.splitdrive(os.path.abspath(THUMBS))[0] or "C:"
+    probe = os.path.abspath(THUMBS)
+    while not os.path.exists(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    free = shutil.disk_usage(probe).free / 1e9
     out(f"\nW: holds {n:,} pictures ({size / 1e9:,.0f} GB to read once) and {pdfs:,} drawings, in {clients} client folders.")
-    out(f"The build will keep about {need:,.1f} GB on the server's C: (thumbnails {n * 55 / 1e6:,.1f} GB).")
-    out(f"Free on C: now: {free:,.1f} GB. After the build: about {free - need:,.1f} GB.")
+    out(f"The thumbnails and the build's work: about {need:,.1f} GB in {os.path.dirname(THUMBS)}.")
+    out(f"Free on {where} now: {free:,.1f} GB. After the build: about {free - need:,.1f} GB.")
+    if where.upper() != (os.path.splitdrive(BASE)[0] or "C:").upper():
+        c_free = shutil.disk_usage(BASE).free / 1e9
+        out(f"On C: (the picture index and the job list, beside SDI Live): about {on_c:,.1f} GB; {c_free:,.1f} GB free.")
     if free - need < SPARE_GB:
-        out(f"NOT ENOUGH ROOM - the build needs {need + SPARE_GB:,.0f} GB free to leave {SPARE_GB} GB spare.")
+        out(f"NOT ENOUGH ROOM on {where} - the build needs {need + SPARE_GB:,.0f} GB free to leave {SPARE_GB} GB spare.")
         return 1
     out("ENOUGH ROOM - the build can run.")
     return 0
@@ -430,8 +474,12 @@ def main(argv=None):
     ap.add_argument("--accept", action="store_true", help="publish even though the checks found differences")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--measure", action="store_true", help="read only: pictures on W:, space needed, space free")
+    ap.add_argument("--data-dir", help="keep the thumbnails and the build's work here, e.g. D:\\SDI_PastWork (once)")
     ap.add_argument("--hours", type=float, default=9.0)
     a = ap.parse_args(argv)
+    if a.data_dir:
+        return set_data_dir(a.data_dir)
+    use_data_dir(data_dir())
     if a.measure:
         return measure()
     with closing(cache()) as con:

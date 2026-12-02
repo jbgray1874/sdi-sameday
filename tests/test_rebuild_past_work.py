@@ -192,6 +192,35 @@ class RebuildFromWTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.R.CACHE))
         self.assertFalse(os.path.exists(self.R.THUMBS))
 
+    def test_the_thumbnails_can_go_on_another_disk_and_sdi_live_finds_them_there(self):
+        other = Path(tempfile.mkdtemp(prefix="d-drive-"))
+        import refresh_index
+        self.R.SETTING = str(self.base / "studio_data" / "past_work.json")
+        self.assertEqual(self.R.set_data_dir(str(other / "SDI_PastWork")), 0)
+        self.assertEqual(self.R.data_dir(), str(other / "SDI_PastWork"))
+        self.R.use_data_dir(self.R.data_dir())
+        rc, con = self.build()
+        con.close()
+        self.assertEqual(rc, 0)
+        self.assertTrue(list((other / "SDI_PastWork" / "all_img_thumbs").rglob("*.jpg")))
+        self.assertTrue((other / "SDI_PastWork" / "past_work" / "build.db").exists())
+        self.assertTrue(os.path.exists(self.R.LIVE_NPZ))                     # the index itself stays beside SDI Live
+        import lite_search
+        keep = (lite_search.BASE, list(lite_search.THUMB_DIRS))
+        try:
+            lite_search.BASE = str(self.base)
+            d = lite_search._past_work_thumbs()
+            self.assertEqual(d, str(other / "SDI_PastWork" / "all_img_thumbs"))
+            lite_search.THUMB_DIRS[:] = [d]
+            db = sqlite3.connect(self.R.LIVE_DB)
+            t = db.execute("SELECT thumb FROM project_images LIMIT 1").fetchone()[0]
+            db.close()
+            self.assertTrue(os.path.exists(lite_search.thumb(t)))
+        finally:
+            lite_search.BASE = keep[0]
+            lite_search.THUMB_DIRS[:] = keep[1]
+            shutil.rmtree(other, ignore_errors=True)
+
     def test_title_blocks(self):
         f = self.R.title_block("TITLE: Gondola end header\nDATE 03/10/2026\nDRAWN BY A JONES\nWEIGHT: 2.4 kg")
         self.assertEqual(f, {"title": "Gondola end header", "date": "03/10/2026", "drawn_by": "A JONES",

@@ -31,7 +31,20 @@ WALK_SECONDS = float(os.environ.get("LITE_WALK_SECONDS", "8"))     # longest a l
 # onto the server's own disk. The first of these that holds a given picture is used.
 # 2 Dec 2026 (James: "removing all dependency"): Muhammad's K: folder is gone - the thumbnails are now made on the server
 # by rebuild_past_work.py, into C:\SDI_Automation\all_img_thumbs.
-THUMB_DIRS = [d for d in (os.environ.get("LITE_THUMBS_DIR", ""),
+# The build can keep them on another of the server's disks (studio_data\past_work.json, set by
+# rebuild_past_work.py --data-dir) - C: had too little room.
+def _past_work_thumbs():
+    for b in (BASE, LIVE_BASE):
+        try:
+            d = (json.load(open(os.path.join(b, "studio_data", "past_work.json"), encoding="utf-8")) or {}).get("data_dir")
+            if d:
+                return os.path.join(d, "all_img_thumbs")
+        except (OSError, ValueError):
+            pass
+    return ""
+
+
+THUMB_DIRS = [d for d in (os.environ.get("LITE_THUMBS_DIR", ""), _past_work_thumbs(),
                           os.path.join(BASE, "all_img_thumbs"), os.path.join(LIVE_BASE, "all_img_thumbs")) if d]
 _lock = threading.Lock()
 _state = {}
@@ -707,11 +720,25 @@ def word_hits(bw, k=80):
     return out[:k]
 
 
+_thumbs_checked = [0.0]
+
+
+def _new_thumb_dir():
+    """A disk chosen for the thumbnails after SDI Live started is picked up within a minute - no restart."""
+    if time.time() - _thumbs_checked[0] < 60:
+        return
+    _thumbs_checked[0] = time.time()
+    d = _past_work_thumbs()
+    if d and d not in THUMB_DIRS:
+        THUMB_DIRS.insert(1 if os.environ.get("LITE_THUMBS_DIR") else 0, d)
+
+
 def thumb(p):
     """A thumbnail's path as it is here: the index stores where it was made (C:\\SDI_Automation\\all_img_thumbs\\...
     on Muhammad's laptop); the same file is looked for in THUMB_DIRS. Unchanged when none holds it."""
     if not p:
         return p
+    _new_thumb_dir()
     parts = re.split(r"[\\/]all_img_thumbs[\\/]", str(p), maxsplit=1)
     rest = parts[1] if len(parts) == 2 else (None if os.path.isabs(str(p)) else str(p))
     if rest is None:
