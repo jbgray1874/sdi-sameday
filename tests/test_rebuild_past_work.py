@@ -266,8 +266,8 @@ class RebuildFromWTests(unittest.TestCase):
                      "last_date TEXT, n_images INT, n_drawings INT)")
         live.executemany("INSERT INTO projects VALUES (?,?,?,?,?,?,?)", [
             ("12148", "Boots No7 FSDU", r"W:\Design\Customers April 08 Onwards\Boots\12148 - Boots", "2026-01-01", "2026-02-01", 3, 1),
-            ("4321", "Old Tesco bay", r"W:\Design\Customers\Tesco\4321 - Old Tesco bay", "2005-01-01", "2006-03-01", 9, 0),
-            ("4322", "Old Asda end", r"W:\Design\Customers\Asda\4322 - Old Asda end", "2006-01-01", "2007-03-01", 0, 0)])
+            ("4321", "4321 - Old Tesco bay", r"W:\Design\Customers\Tesco\4321 - Old Tesco bay", "2005-01-01", "2006-03-01", 9, 0),
+            ("4322", "4322 - Old Asda end", r"W:\Design\Customers\Asda\4322 - Old Asda end", "2006-01-01", "2007-03-01", 0, 0)])
         live.commit(); live.close()
         rc, con = self.build()
         con.close()
@@ -277,8 +277,20 @@ class RebuildFromWTests(unittest.TestCase):
         text = "\n".join(said)
         self.assertIn("In the live list but not the new: 2", text)
         self.assertIn("W:\\Design\\Customers\\", text)
-        self.assertIn("4321 Old Tesco bay", text)
+        self.assertIn("4321 4321 - Old Tesco bay", text)
         self.assertIn("1 had no pictures and no drawings", text)
+        self.assertIn("2 look like real SDI jobs", text)
+
+    def test_a_job_folder_under_a_brand_folder_is_a_job(self):
+        picture(self.w / "Boots" / "No7" / "12055 - BWS Signage" / "Renders" / "sign render.jpg")
+        (self.w / "Boots" / "Brand Assets" / "2026" / "120826 Boots Brand Assets").mkdir(parents=True)
+        rc, con = self.build()
+        con.close()
+        db = sqlite3.connect(self.R.LIVE_DB)
+        jobs = dict(db.execute("SELECT job_no, name FROM projects").fetchall())
+        db.close()
+        self.assertEqual(jobs.get("12055"), "12055 - BWS Signage")
+        self.assertNotIn("120826", jobs)                         # a date deep down, not a job folder
 
     def test_title_blocks(self):
         f = self.R.title_block("TITLE: Gondola end header\nDATE 03/10/2026\nDRAWN BY A JONES\nWEIGHT: 2.4 kg")

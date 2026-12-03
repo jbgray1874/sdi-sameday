@@ -53,6 +53,7 @@ MIN_BYTES, MAX_BYTES = 15_000, 150_000_000             # below: icons and swatch
 THUMB_BOX = (432, 600)                                 # as Muhammad's
 SKIP_DIRS = re.compile(r"^(\$recycle\.bin|system volume information|\..*|~.*)$", re.I)
 JOB = re.compile(r"(?<!\d)(\d{4,6})(?!\d)")
+JOB_FOLDER = re.compile(r"^\D{0,4}\d{4,5}\s*[-_ ]+\s*[A-Za-z]")   # "12055 - BWS Signage"; not 120826 (a date)
 SPARE_GB = 15
 
 sys.path.insert(0, HERE)
@@ -211,7 +212,9 @@ def _walk_client(con, root, client, gen):
         parts = [] if rel == "." else rel.split(os.sep)
         project = parts[0] if parts else ""
         canon_dir = os.path.join(root, client, rel) if parts else os.path.join(root, client)
-        if 1 <= len(parts) <= 2:                              # the job folder and the folders straight inside it
+        # the job folder and the folders straight inside it - and (3 Dec 2026) a job folder deeper down, under a brand or
+        # year folder: "Boots\No7\12055 - BWS Signage" was missed when only two levels were looked at
+        if parts and (len(parts) <= 2 or (len(parts) <= 5 and JOB_FOLDER.match(parts[-1]))):
             try:
                 day = datetime.fromtimestamp(os.path.getmtime(dirpath)).date().isoformat()
             except OSError:
@@ -514,6 +517,13 @@ def compare(new_db=None, live_db=None, out=print):
     out("\nBy the year of their last date: " + ", ".join(f"{y}: {n}" for y, n in sorted(by_year.items())))
     thin = sum(1 for r in gone if not (r[5] or r[6]))
     out(f"Of the missing, {thin:,} had no pictures and no drawings in the live list either (a folder name only).")
+    # a real SDI job is named "<4-5 digit number> - <words>"; dates (120826), kit codes (556900) and file names
+    # ("Icons_106592") were counted as jobs by the old build
+    real = [r for r in gone if JOB_FOLDER.match(str(r[1] or "").strip())]
+    out(f"\nOf the missing, {len(real):,} look like real SDI jobs (a 4-5 digit number, then a name); the other "
+        f"{len(gone) - len(real):,} are dates, codes or file names.")
+    for r in real[:15]:
+        out(f"  {r[0]:>6}  {str(r[1] or '')[:40]:40}  {str(r[2] or '(no folder)')[-70:]}")
     return 0
 
 
