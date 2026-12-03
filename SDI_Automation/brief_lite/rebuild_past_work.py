@@ -485,6 +485,38 @@ def _tally(con, table, done):
     return out
 
 
+def compare(new_db=None, live_db=None, out=print):
+    """Read only: which past jobs the live list has and the new one doesn't, grouped by where they are on W:, so the
+    missing folders can be added to the build (3 Dec 2026: the first build found 9,392 jobs, the live list 12,091)."""
+    import collections
+    new_db, live_db = new_db or os.path.join(STAGE, "projects.db"), live_db or LIVE_DB
+    for p in (new_db, live_db):
+        if not os.path.exists(p):
+            out(f"No {p} yet.")
+            return 2
+    ro = lambda p: sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=20)           # noqa: E731
+    with closing(ro(live_db)) as lc, closing(ro(new_db)) as nc:
+        new = {j for (j,) in nc.execute("SELECT job_no FROM projects")}
+        live = lc.execute("SELECT job_no, name, folder, first_date, last_date, n_images, n_drawings FROM projects").fetchall()
+    gone = [r for r in live if r[0] not in new]
+    out(f"Live list: {len(live):,} jobs.  New list: {len(new):,} jobs.  In the live list but not the new: {len(gone):,}.")
+    out(f"New jobs the live list doesn't have: {len(new - {r[0] for r in live}):,}")
+    where = collections.defaultdict(list)
+    for r in gone:
+        f = str(r[2] or "")
+        parts = [x for x in re.split(r"[\\/]+", f) if x]
+        where["\\".join(parts[:4]) if parts else "(no folder recorded)"].append(r)
+    out("\nWhere the missing jobs are (folder: jobs, with examples):")
+    for k, rows in sorted(where.items(), key=lambda kv: -len(kv[1]))[:25]:
+        eg = "; ".join(f"{r[0]} {str(r[1] or '')[:30]}" for r in rows[:3])
+        out(f"  {len(rows):>6,}  {k}   e.g. {eg}")
+    by_year = collections.Counter(str(r[4] or r[3] or "")[:4] or "????" for r in gone)
+    out("\nBy the year of their last date: " + ", ".join(f"{y}: {n}" for y, n in sorted(by_year.items())))
+    thin = sum(1 for r in gone if not (r[5] or r[6]))
+    out(f"Of the missing, {thin:,} had no pictures and no drawings in the live list either (a folder name only).")
+    return 0
+
+
 def status(con):
     gen, done = _get(con, "gen"), _get(con, "gen_done")
     print(f"W: listing: {'complete' if gen == done else 'in progress'} (last complete {_get(con, 'walked_at', '-')})")
@@ -517,6 +549,7 @@ def main(argv=None):
     ap.add_argument("--accept", action="store_true", help="publish even though the checks found differences")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--measure", action="store_true", help="read only: pictures on W:, space needed, space free")
+    ap.add_argument("--compare", action="store_true", help="read only: jobs in the live list missing from the new one")
     ap.add_argument("--data-dir", help="keep the thumbnails and the build's work here, e.g. D:\\SDI_PastWork (once)")
     ap.add_argument("--hours", type=float, default=9.0)
     a = ap.parse_args(argv)
@@ -525,6 +558,8 @@ def main(argv=None):
     use_data_dir(data_dir())
     if a.measure:
         return measure()
+    if a.compare:
+        return compare()
     if a.status or not (a.all or a.walk or a.pictures or a.drawings or a.publish):
         return status_read_only()
     with closing(cache()) as con:

@@ -260,6 +260,26 @@ class RebuildFromWTests(unittest.TestCase):
         self.assertNotIn("published:  never", text)
         self.assertEqual(Path(self.R.CACHE).stat().st_mtime, before)
 
+    def test_compare_shows_where_the_missing_jobs_are(self):
+        live = sqlite3.connect(self.R.LIVE_DB)
+        live.execute("CREATE TABLE projects (job_no TEXT PRIMARY KEY, name TEXT, folder TEXT, first_date TEXT, "
+                     "last_date TEXT, n_images INT, n_drawings INT)")
+        live.executemany("INSERT INTO projects VALUES (?,?,?,?,?,?,?)", [
+            ("12148", "Boots No7 FSDU", r"W:\Design\Customers April 08 Onwards\Boots\12148 - Boots", "2026-01-01", "2026-02-01", 3, 1),
+            ("4321", "Old Tesco bay", r"W:\Design\Customers\Tesco\4321 - Old Tesco bay", "2005-01-01", "2006-03-01", 9, 0),
+            ("4322", "Old Asda end", r"W:\Design\Customers\Asda\4322 - Old Asda end", "2006-01-01", "2007-03-01", 0, 0)])
+        live.commit(); live.close()
+        rc, con = self.build()
+        con.close()
+        self.assertEqual(rc, 1)                                  # held back: the live list has jobs the new one lacks
+        said = []
+        self.assertEqual(self.R.compare(out=said.append), 0)
+        text = "\n".join(said)
+        self.assertIn("In the live list but not the new: 2", text)
+        self.assertIn("W:\\Design\\Customers\\", text)
+        self.assertIn("4321 Old Tesco bay", text)
+        self.assertIn("1 had no pictures and no drawings", text)
+
     def test_title_blocks(self):
         f = self.R.title_block("TITLE: Gondola end header\nDATE 03/10/2026\nDRAWN BY A JONES\nWEIGHT: 2.4 kg")
         self.assertEqual(f, {"title": "Gondola end header", "date": "03/10/2026", "drawn_by": "A JONES",
