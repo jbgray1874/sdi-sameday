@@ -76,6 +76,7 @@ def cache():
         CREATE TABLE IF NOT EXISTS drawings (path TEXT PRIMARY KEY, mtime REAL, brand TEXT, project TEXT, folder TEXT,
                                              file TEXT, date TEXT, fields TEXT, status TEXT, seen INT);
         CREATE INDEX IF NOT EXISTS images_todo ON images(status);
+        CREATE INDEX IF NOT EXISTS images_seen_status ON images(seen, status);
         CREATE INDEX IF NOT EXISTS drawings_todo ON drawings(status);""")
     return con
 
@@ -474,18 +475,36 @@ def measure(root_list=None, out=print):
     return 0
 
 
+def _tally(con, table, done):
+    """{'ok': n, 'todo': n, 'error': n} in one pass - over the (seen, status) index where there is one, so the stored
+    picture vectors are never read (3 Dec 2026: six full passes over 240,000 rows kept --status waiting)."""
+    out = {"ok": 0, "todo": 0, "error": 0}
+    for st, n in con.execute(f"SELECT CASE WHEN status IS NULL THEN 'todo' WHEN status='ok' THEN 'ok' ELSE 'error' END, "
+                             f"COUNT(*) FROM {table} WHERE seen>=? GROUP BY 1", (done,)):
+        out[st] = n
+    return out
+
+
 def status(con):
     gen, done = _get(con, "gen"), _get(con, "gen_done")
-    q = lambda sql, *a: con.execute(sql, a).fetchone()[0]       # noqa: E731
     print(f"W: listing: {'complete' if gen == done else 'in progress'} (last complete {_get(con, 'walked_at', '-')})")
-    print(f"pictures:   {q('SELECT COUNT(*) FROM images WHERE seen>=?', done):,} listed, "
-          f"{q('SELECT COUNT(*) FROM images WHERE status=? AND seen>=?', 'ok', done):,} done, "
-          f"{q('SELECT COUNT(*) FROM images WHERE status IS NULL AND seen>=?', done):,} to do, "
-          f"{q('SELECT COUNT(*) FROM images WHERE status LIKE ? AND seen>=?', 'error%', done):,} unreadable")
-    print(f"drawings:   {q('SELECT COUNT(*) FROM drawings WHERE seen>=?', done):,} listed, "
-          f"{q('SELECT COUNT(*) FROM drawings WHERE status IS NULL AND seen>=?', done):,} to do")
+    i, d = _tally(con, "images", done), _tally(con, "drawings", done)
+    print(f"pictures:   {sum(i.values()):,} listed, {i['ok']:,} done, {i['todo']:,} to do, {i['error']:,} unreadable")
+    print(f"drawings:   {sum(d.values()):,} listed, {d['todo']:,} to do")
     print(f"published:  {_get(con, 'published_at', 'never')}")
     return 0
+
+
+def status_read_only():
+    """--status while the build runs: read only, never waits on the build's writing for more than 20 seconds."""
+    if not os.path.exists(CACHE):
+        print("Nothing built yet.")
+        return 0
+    con = sqlite3.connect(f"file:{CACHE}?mode=ro", uri=True, timeout=20)
+    try:
+        return status(con)
+    finally:
+        con.close()
 
 
 def main(argv=None):
@@ -506,9 +525,9 @@ def main(argv=None):
     use_data_dir(data_dir())
     if a.measure:
         return measure()
+    if a.status or not (a.all or a.walk or a.pictures or a.drawings or a.publish):
+        return status_read_only()
     with closing(cache()) as con:
-        if a.status or not (a.all or a.walk or a.pictures or a.drawings or a.publish):
-            return status(con)
         low_priority()
         deadline = time.time() + a.hours * 3600
         listed = (a.all or a.walk) and walk(con, deadline)

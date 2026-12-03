@@ -246,6 +246,20 @@ class RebuildFromWTests(unittest.TestCase):
             lite_search._drive_map, lite_search.real_path = keep
             R._letter_refused.clear()
 
+    def test_status_reads_only_and_counts_in_one_pass(self):
+        import contextlib, io
+        rc, con = self.build()
+        con.close()
+        before = Path(self.R.CACHE).stat().st_mtime
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.R.status_read_only(), 0)
+        text = out.getvalue()
+        self.assertIn("3 listed, 3 done, 0 to do, 0 unreadable", text)
+        self.assertIn("W: listing: complete", text)
+        self.assertNotIn("published:  never", text)
+        self.assertEqual(Path(self.R.CACHE).stat().st_mtime, before)
+
     def test_title_blocks(self):
         f = self.R.title_block("TITLE: Gondola end header\nDATE 03/10/2026\nDRAWN BY A JONES\nWEIGHT: 2.4 kg")
         self.assertEqual(f, {"title": "Gondola end header", "date": "03/10/2026", "drawn_by": "A JONES",
